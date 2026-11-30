@@ -15,7 +15,9 @@ import {
   AlertCircle,
   Sun,
   Moon,
-  Monitor
+  Monitor,
+  ImageOff,
+  Pencil
 } from 'lucide-react';
 import { Analytics } from '@vercel/analytics/react';
 
@@ -86,6 +88,26 @@ function defaultPriceForBracket(bracket) {
   }
 }
 
+function persistItemsSafely(nextItems) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(nextItems));
+  } catch {
+    // Strip larger preview photos from oldest entries first if storage quota is exceeded
+    const fallbackItems = nextItems.map((item) => ({ ...item }));
+    for (let i = fallbackItems.length - 1; i >= 0; i--) {
+      if (fallbackItems[i].photo) {
+        delete fallbackItems[i].photo;
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(fallbackItems));
+          return;
+        } catch {
+          // Continue stripping older photos until storage succeeds
+        }
+      }
+    }
+  }
+}
+
 function ThemeSwitcher({ preference, onChange, showLabels = false }) {
   return (
     <div
@@ -144,12 +166,17 @@ export default function App() {
 
   // Draft confirmation modal
   const [draft, setDraft] = useState(null);
+  // Gift detail & edit dialog
+  const [editingItem, setEditingItem] = useState(null);
   const [copied, setCopied] = useState(false);
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const fileInputRef = useRef(null);
   const descriptionInputRef = useRef(null);
+  const editDialogRef = useRef(null);
+  const editDescriptionInputRef = useRef(null);
+  const editTriggerRef = useRef(null);
 
   // Listen for OS color-scheme changes
   useEffect(() => {
@@ -178,11 +205,7 @@ export default function App() {
   }, [themePreference, resolvedTheme]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-    } catch {
-      // Ignore quota errors if localStorage is full
-    }
+    persistItemsSafely(items);
   }, [items]);
 
   const stopCamera = () => {
@@ -197,12 +220,21 @@ export default function App() {
     return () => stopCamera();
   }, []);
 
+  const closeEditDialog = () => {
+    setEditingItem(null);
+    requestAnimationFrame(() => {
+      editTriggerRef.current?.focus();
+    });
+  };
+
   // Keyboard Escape support for overlays/dialogs
   useEffect(() => {
-    if (!cameraOpen && !draft) return;
+    if (!cameraOpen && !draft && !editingItem) return;
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
-        if (draft && !analyzing) {
+        if (editingItem) {
+          closeEditDialog();
+        } else if (draft && !analyzing) {
           setDraft(null);
         } else if (cameraOpen) {
           stopCamera();
@@ -211,7 +243,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [cameraOpen, draft, analyzing]);
+  }, [cameraOpen, draft, analyzing, editingItem]);
 
   // Move focus into the confirmation modal when it opens
   const isConfirmModalOpen = Boolean(draft && !analyzing);
@@ -220,6 +252,33 @@ export default function App() {
       descriptionInputRef.current?.focus();
     }
   }, [isConfirmModalOpen]);
+
+  // Focus management and keyboard Tab focus trap for Gift Detail & Edit dialog
+  const isEditDialogOpen = Boolean(editingItem);
+  useEffect(() => {
+    if (!isEditDialogOpen) return;
+    editDescriptionInputRef.current?.focus();
+
+    const handleTrapTab = (e) => {
+      if (e.key !== 'Tab' || !editDialogRef.current) return;
+      const focusable = editDialogRef.current.querySelectorAll(
+        'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [href], [tabindex]:not([tabindex="-1"])'
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    window.addEventListener('keydown', handleTrapTab);
+    return () => window.removeEventListener('keydown', handleTrapTab);
+  }, [isEditDialogOpen]);
 
   const startCamera = async () => {
     setCameraError('');
@@ -256,7 +315,17 @@ export default function App() {
     ctx.drawImage(sourceCanvasOrImg, 0, 0, canvas.width, canvas.height);
     const fullDataUrl = canvas.toDataURL('image/jpeg', quality);
 
-    // Small thumbnail for localStorage efficiency
+    // Medium-resolution preview for expanded photo view in Gift Detail dialog
+    const photoCanvas = document.createElement('canvas');
+    const pScale = Math.min(1, 480 / Math.max(w, h));
+    photoCanvas.width = Math.round(w * pScale);
+    photoCanvas.height = Math.round(h * pScale);
+    photoCanvas
+      .getContext('2d')
+      .drawImage(sourceCanvasOrImg, 0, 0, photoCanvas.width, photoCanvas.height);
+    const photo = photoCanvas.toDataURL('image/jpeg', 0.7);
+
+    // Small thumbnail for Today's Log list rows & localStorage efficiency
     const thumbCanvas = document.createElement('canvas');
     const tScale = Math.min(1, 140 / Math.max(w, h));
     thumbCanvas.width = Math.round(w * tScale);
@@ -266,11 +335,12 @@ export default function App() {
 
     return {
       base64: fullDataUrl.split(',')[1],
+      photo,
       thumbnail
     };
   };
 
-  const analyzeImagePayload = async (base64, thumbnail) => {
+  const analyzeImagePayload = async (base64, thumbnail, photo = null) => {
     setAnalyzing(true);
     setAiError('');
     try {
@@ -304,6 +374,7 @@ export default function App() {
         ageGroup: validAge,
         valueBracket: validBracket,
         estimatedPrice: price,
+        photo,
         thumbnail
       });
     } catch {
@@ -314,6 +385,7 @@ export default function App() {
         ageGroup: '6-9',
         valueBracket: '$15-25',
         estimatedPrice: 20.0,
+        photo,
         thumbnail
       });
     } finally {
@@ -323,9 +395,9 @@ export default function App() {
 
   const handleCaptureFrame = async () => {
     if (!videoRef.current) return;
-    const { base64, thumbnail } = compressDataUrl(videoRef.current);
+    const { base64, photo, thumbnail } = compressDataUrl(videoRef.current);
     stopCamera();
-    await analyzeImagePayload(base64, thumbnail);
+    await analyzeImagePayload(base64, thumbnail, photo);
   };
 
   const handleFileUpload = (e) => {
@@ -334,10 +406,10 @@ export default function App() {
     const img = new Image();
     const url = URL.createObjectURL(file);
     img.onload = async () => {
-      const { base64, thumbnail } = compressDataUrl(img);
+      const { base64, photo, thumbnail } = compressDataUrl(img);
       URL.revokeObjectURL(url);
       stopCamera();
-      await analyzeImagePayload(base64, thumbnail);
+      await analyzeImagePayload(base64, thumbnail, photo);
     };
     img.src = url;
     e.target.value = '';
@@ -351,6 +423,7 @@ export default function App() {
       ageGroup: '6-9',
       valueBracket: '$15-25',
       estimatedPrice: 20.0,
+      photo: null,
       thumbnail: null
     });
   };
@@ -371,6 +444,7 @@ export default function App() {
       ageGroup: draft.ageGroup,
       valueBracket: draft.valueBracket,
       estimatedPrice: parseFloat(draft.estimatedPrice) || defaultPriceForBracket(draft.valueBracket),
+      photo: draft.photo || null,
       thumbnail: draft.thumbnail || null
     };
 
@@ -382,8 +456,72 @@ export default function App() {
     }
   };
 
+  const openEditDialog = (item, triggerEl) => {
+    editTriggerRef.current = triggerEl || null;
+    setEditingItem({
+      id: item.id,
+      description: item.description || '',
+      quantity: item.quantity || 1,
+      ageGroup: AGE_GROUPS.includes(item.ageGroup) ? item.ageGroup : '6-9',
+      valueBracket: VALUE_BRACKETS.includes(item.valueBracket) ? item.valueBracket : '$15-25',
+      estimatedPrice: item.estimatedPrice,
+      dateKey: item.dateKey,
+      timeStr: item.timeStr,
+      photo: item.photo || null,
+      thumbnail: item.thumbnail || null
+    });
+  };
+
+  const originalEditingItem = useMemo(
+    () => (editingItem ? items.find((i) => i.id === editingItem.id) || null : null),
+    [editingItem, items]
+  );
+
+  const isEditDescriptionEmpty = Boolean(editingItem && editingItem.description.trim().length === 0);
+
+  const hasUnsavedChanges = Boolean(
+    editingItem &&
+      originalEditingItem &&
+      (editingItem.description.trim() !== (originalEditingItem.description || '') ||
+        Math.max(1, parseInt(editingItem.quantity, 10) || 1) !== (originalEditingItem.quantity || 1) ||
+        editingItem.ageGroup !== originalEditingItem.ageGroup ||
+        editingItem.valueBracket !== originalEditingItem.valueBracket)
+  );
+
+  const saveEditingItem = (e) => {
+    if (e) e.preventDefault();
+    if (!editingItem || !originalEditingItem) return;
+    const trimmedDesc = editingItem.description.trim();
+    if (!trimmedDesc) return;
+
+    const nextQty = Math.max(1, parseInt(editingItem.quantity, 10) || 1);
+    const nextPrice =
+      editingItem.valueBracket !== originalEditingItem.valueBracket
+        ? defaultPriceForBracket(editingItem.valueBracket)
+        : originalEditingItem.estimatedPrice ?? defaultPriceForBracket(editingItem.valueBracket);
+
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === editingItem.id
+          ? {
+              ...item,
+              description: trimmedDesc.slice(0, 50),
+              quantity: nextQty,
+              ageGroup: editingItem.ageGroup,
+              valueBracket: editingItem.valueBracket,
+              estimatedPrice: nextPrice
+            }
+          : item
+      )
+    );
+    closeEditDialog();
+  };
+
   const deleteItem = (id) => {
     setItems((prev) => prev.filter((item) => item.id !== id));
+    if (editingItem?.id === id) {
+      setEditingItem(null);
+    }
   };
 
   const clearSelectedDay = () => {
@@ -751,45 +889,52 @@ export default function App() {
                   <>
                     <div className="divide-y divide-[var(--border-subtle)]">
                       {dayItems.map((item) => (
-                        <div key={item.id} className="py-3.5 flex items-center gap-3">
-                          {item.thumbnail ? (
-                            <img
-                              src={item.thumbnail}
-                              alt={item.description}
-                              className="w-11 h-11 rounded-full object-cover bg-[var(--bg-surface-subtle)] shrink-0 border border-[var(--border-subtle)]"
-                            />
-                          ) : (
-                            <div
-                              aria-hidden="true"
-                              className="w-11 h-11 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0 text-xs font-semibold text-[var(--accent-gold-text)]"
-                            >
-                              {item.quantity > 1 ? `x${item.quantity}` : '🎁'}
+                        <div key={item.id} className="py-2 flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={(e) => openEditDialog(item, e.currentTarget)}
+                            aria-label={`View and edit ${item.description}, Ages ${item.ageGroup}, ${item.valueBracket}`}
+                            className="flex-1 min-w-0 flex items-center gap-3 text-left rounded-xl p-1.5 -ml-1.5 hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
+                          >
+                            {item.thumbnail ? (
+                              <img
+                                src={item.thumbnail}
+                                alt=""
+                                aria-hidden="true"
+                                className="w-11 h-11 rounded-full object-cover bg-[var(--bg-surface-subtle)] shrink-0 border border-[var(--border-subtle)]"
+                              />
+                            ) : (
+                              <div
+                                aria-hidden="true"
+                                className="w-11 h-11 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0 text-xs font-semibold text-[var(--accent-gold-text)]"
+                              >
+                                {item.quantity > 1 ? `x${item.quantity}` : '🎁'}
+                              </div>
+                            )}
+
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-medium text-[var(--text-primary)] truncate">
+                                {item.description}
+                                {item.quantity > 1 ? ` (x${item.quantity})` : ''}
+                              </p>
+                              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                                Ages {item.ageGroup} · {item.timeStr}
+                              </p>
                             </div>
-                          )}
 
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm font-medium text-[var(--text-primary)] truncate">
-                              {item.description}
-                              {item.quantity > 1 ? ` (x${item.quantity})` : ''}
-                            </p>
-                            <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                              Ages {item.ageGroup} · {item.timeStr}
-                            </p>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                            <span className="text-xs font-semibold text-[var(--text-secondary)] shrink-0">
                               {item.valueBracket}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => deleteItem(item.id)}
-                              aria-label={`Delete ${item.description}`}
-                              className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--accent-link)] hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" aria-hidden="true" />
-                            </button>
-                          </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => deleteItem(item.id)}
+                            aria-label={`Delete ${item.description}`}
+                            className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--accent-link)] hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" aria-hidden="true" />
+                          </button>
                         </div>
                       ))}
                     </div>
@@ -1329,6 +1474,211 @@ export default function App() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* GIFT DETAIL & EDIT DIALOG */}
+      {editingItem && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="gift-detail-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeEditDialog();
+          }}
+          className="fixed inset-0 z-50 bg-[var(--bg-backdrop)] backdrop-blur-xs flex items-end sm:items-center justify-center p-3"
+        >
+          <form
+            ref={editDialogRef}
+            onSubmit={saveEditingItem}
+            className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-5 space-y-4 shadow-2xl"
+          >
+            {/* Dialog Header */}
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2
+                    id="gift-detail-title"
+                    className="text-base font-bold text-[var(--text-primary)]"
+                  >
+                    Gift details
+                  </h2>
+                  {hasUnsavedChanges && (
+                    <span
+                      role="status"
+                      aria-live="polite"
+                      className="inline-flex items-center gap-1 rounded-full bg-[var(--alert-bg)] border border-[var(--alert-border)] px-2 py-0.5 text-[10px] font-semibold text-[var(--alert-text)]"
+                    >
+                      <Pencil className="w-2.5 h-2.5" aria-hidden="true" />
+                      Unsaved changes
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                  Logged {formatDisplayDate(editingItem.dateKey)} · {editingItem.timeStr}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeEditDialog}
+                aria-label="Close gift details dialog"
+                className="p-1.5 rounded-full bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Expanded Photo Preview */}
+            {editingItem.photo || editingItem.thumbnail ? (
+              <div className="rounded-2xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] overflow-hidden flex items-center justify-center">
+                <img
+                  src={editingItem.photo || editingItem.thumbnail}
+                  alt={`Photo of ${editingItem.description.trim() || 'logged gift'}`}
+                  className="w-full max-h-60 object-contain"
+                />
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-[var(--bg-surface-subtle)] border border-dashed border-[var(--border-strong)] py-6 px-4 flex flex-col items-center justify-center text-center gap-1.5 text-[var(--text-muted)]">
+                <ImageOff className="w-6 h-6" aria-hidden="true" />
+                <span className="text-xs font-medium">No photo captured for this entry</span>
+              </div>
+            )}
+
+            {/* Description & Qty */}
+            <div className="grid grid-cols-4 gap-2">
+              <div className="col-span-3">
+                <label
+                  htmlFor="edit-gift-description"
+                  className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+                >
+                  Gift description
+                </label>
+                <input
+                  ref={editDescriptionInputRef}
+                  id="edit-gift-description"
+                  type="text"
+                  maxLength={50}
+                  value={editingItem.description}
+                  onChange={(e) =>
+                    setEditingItem({ ...editingItem, description: e.target.value })
+                  }
+                  aria-invalid={isEditDescriptionEmpty}
+                  aria-describedby={isEditDescriptionEmpty ? 'edit-description-error' : undefined}
+                  placeholder="e.g., Lego City Fire Truck"
+                  className="w-full rounded-xl bg-[var(--bg-input)] border border-[var(--border-strong)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="edit-gift-quantity"
+                  className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+                >
+                  Qty
+                </label>
+                <input
+                  id="edit-gift-quantity"
+                  type="number"
+                  min="1"
+                  max="99"
+                  value={editingItem.quantity}
+                  onChange={(e) =>
+                    setEditingItem({ ...editingItem, quantity: e.target.value })
+                  }
+                  className="w-full rounded-xl bg-[var(--bg-input)] border border-[var(--border-strong)] px-2.5 py-2 text-sm text-center text-[var(--text-primary)]"
+                />
+              </div>
+            </div>
+
+            {isEditDescriptionEmpty && (
+              <div
+                id="edit-description-error"
+                role="alert"
+                className="flex items-center gap-2 text-xs font-medium text-[var(--alert-text)] bg-[var(--alert-bg)] border border-[var(--alert-border)] rounded-xl px-3 py-2"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Please enter a gift description before saving.</span>
+              </div>
+            )}
+
+            {/* Age Group Pills */}
+            <fieldset>
+              <legend className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">
+                Age group
+              </legend>
+              <div className="grid grid-cols-5 gap-1.5">
+                {AGE_GROUPS.map((group) => {
+                  const selected = editingItem.ageGroup === group;
+                  return (
+                    <button
+                      key={group}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setEditingItem({ ...editingItem, ageGroup: group })}
+                      className={`py-2 px-1 rounded-xl text-xs font-semibold border transition-colors inline-flex items-center justify-center gap-0.5 cursor-pointer ${
+                        selected
+                          ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-[var(--accent-on-primary)] ring-2 ring-[var(--accent-primary-ring)]'
+                          : 'bg-[var(--bg-input)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-subtle)]'
+                      }`}
+                    >
+                      {selected && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
+                      <span>{group}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* Estimated Value Pills */}
+            <fieldset>
+              <legend className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">
+                Estimated value
+              </legend>
+              <div className="grid grid-cols-5 gap-1.5">
+                {VALUE_BRACKETS.map((bracket) => {
+                  const selected = editingItem.valueBracket === bracket;
+                  return (
+                    <button
+                      key={bracket}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() =>
+                        setEditingItem({
+                          ...editingItem,
+                          valueBracket: bracket
+                        })
+                      }
+                      className={`py-2 px-0.5 rounded-xl text-[11px] font-semibold border transition-colors inline-flex items-center justify-center gap-0.5 cursor-pointer ${
+                        selected
+                          ? 'bg-[var(--accent-green)] border-[var(--accent-green)] text-[var(--accent-green-on)] ring-2 ring-[var(--accent-green-text)]/40'
+                          : 'bg-[var(--bg-input)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-subtle)]'
+                      }`}
+                    >
+                      {selected && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
+                      <span>{bracket}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* Footer Action Buttons */}
+            <div className="pt-1 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={closeEditDialog}
+                className="flex-1 py-2.5 px-3 rounded-xl bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-xs font-semibold text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                {hasUnsavedChanges ? 'Discard changes' : 'Close'}
+              </button>
+              <button
+                type="submit"
+                disabled={!hasUnsavedChanges || isEditDescriptionEmpty}
+                className="flex-1 py-2.5 px-3 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-45 text-xs font-semibold text-[var(--accent-on-primary)] transition-colors cursor-pointer disabled:cursor-not-allowed"
+              >
+                Save changes
+              </button>
+            </div>
+          </form>
         </div>
       )}
       <Analytics />
