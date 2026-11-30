@@ -1,19 +1,158 @@
 @import "tailwindcss";
 
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-page: #faf6f4;
+  --bg-surface: #ffffff;
+  --bg-surface-subtle: #f1e9e6;
+  --bg-surface-hover: #e5d8d3;
+  --bg-input: #ffffff;
+  --bg-overlay: rgba(250, 246, 244, 0.92);
+  --bg-backdrop: rgba(31, 20, 22, 0.55);
+
+  --border-subtle: #dcd0cb;
+  --border-strong: #8c7470;
+
+  --text-primary: #1f1416;
+  --text-secondary: #523d41;
+  --text-muted: #685256;
+
+  --accent-primary: #8c1d2c;
+  --accent-primary-hover: #6e1521;
+  --accent-primary-soft: #f5dfe3;
+  --accent-primary-ring: rgba(140, 29, 44, 0.35);
+  --accent-primary-glow: rgba(140, 29, 44, 0.22);
+  --accent-on-primary: #ffffff;
+
+  --accent-link: #8c1d2c;
+  --accent-link-hover: #5e111c;
+
+  --accent-green: #1b4332;
+  --accent-green-hover: #143326;
+  --accent-green-on: #ffffff;
+  --accent-green-soft: #dff0e6;
+  --accent-green-text: #18573b;
+  --accent-green-dot: #1f7a51;
+
+  --accent-gold-text: #7c4a08;
+  --accent-gold-ring: rgba(124, 74, 8, 0.35);
+
+  --alert-bg: #fef3e6;
+  --alert-border: #b45309;
+  --alert-text: #7c2d12;
+
+  --bar-track: #e6dad5;
+  --bar-age: #8c1d2c;
+  --bar-value: #1b5e3f;
+
+  --focus-ring: #8c1d2c;
+  --selection-bg: #8c1d2c;
+  --selection-text: #ffffff;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-page: #181213;
+  --bg-surface: #22181a;
+  --bg-surface-subtle: #2b2022;
+  --bg-surface-hover: #382a2d;
+  --bg-input: #181213;
+  --bg-overlay: rgba(24, 18, 19, 0.92);
+  --bg-backdrop: rgba(0, 0, 0, 0.78);
+
+  --border-subtle: #3a2a2d;
+  --border-strong: #7a6368;
+
+  --text-primary: #f5efef;
+  --text-secondary: #d8c8ca;
+  --text-muted: #b8a8aa;
+
+  --accent-primary: #8f2231;
+  --accent-primary-hover: #a62a3b;
+  --accent-primary-soft: #4a141d;
+  --accent-primary-ring: rgba(242, 208, 169, 0.28);
+  --accent-primary-glow: rgba(143, 34, 49, 0.48);
+  --accent-on-primary: #ffffff;
+
+  --accent-link: #f0b6c0;
+  --accent-link-hover: #f2d0a9;
+
+  --accent-green: #1b4332;
+  --accent-green-hover: #2d6a4f;
+  --accent-green-on: #e8f7ee;
+  --accent-green-soft: #1b4332;
+  --accent-green-text: #74c69d;
+  --accent-green-dot: #40916c;
+
+  --accent-gold-text: #f2d0a9;
+  --accent-gold-ring: rgba(242, 208, 169, 0.45);
+
+  --alert-bg: #36241d;
+  --alert-border: #c2875c;
+  --alert-text: #fde4c8;
+
+  --bar-track: #2b2022;
+  --bar-age: #e8a8b3;
+  --bar-value: #74c69d;
+
+  --focus-ring: #f2d0a9;
+  --selection-bg: #8f2231;
+  --selection-text: #ffffff;
+}
+
 @layer base {
   html,
   body {
-    background-color: #181213;
-    color: #f5efef;
+    background-color: var(--bg-page);
+    color: var(--text-primary);
     overscroll-behavior-y: none;
+  }
+
+  ::selection {
+    background-color: var(--selection-bg);
+    color: var(--selection-text);
+  }
+
+  button,
+  select,
+  input,
+  a {
+    outline-color: var(--focus-ring);
+  }
+
+  :where(button, select, input, a, [tabindex]):focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
   }
 }
 
 @media print {
+  :root,
+  :root[data-theme="dark"],
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg-page: #ffffff;
+    --bg-surface: #ffffff;
+    --bg-surface-subtle: #f5f5f5;
+    --border-subtle: #cccccc;
+    --border-strong: #666666;
+    --text-primary: #000000;
+    --text-secondary: #222222;
+    --text-muted: #444444;
+    --accent-primary: #000000;
+    --accent-green-text: #000000;
+    --accent-gold-text: #000000;
+    --bar-track: #e5e5e5;
+    --bar-age: #333333;
+    --bar-value: #555555;
+  }
+
   body {
     background: #ffffff !important;
     color: #000000 !important;
   }
+
   .no-print {
     display: none !important;
   }

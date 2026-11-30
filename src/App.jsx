@@ -12,13 +12,38 @@ import {
   Sparkles,
   RotateCcw,
   Upload,
-  AlertCircle
+  AlertCircle,
+  Sun,
+  Moon,
+  Monitor
 } from 'lucide-react';
 import { Analytics } from '@vercel/analytics/react';
 
 const AGE_GROUPS = ['0-3', '3-5', '6-9', '9-12', '12-17'];
 const VALUE_BRACKETS = ['$5-15', '$15-25', '$25-35', '$35-50', '$50+'];
 const STORAGE_KEY = 'share_toybank_local_log_v2';
+const THEME_STORAGE_KEY = 'share_toybank_theme_v1';
+const VALID_THEMES = ['system', 'light', 'dark'];
+
+const THEME_OPTIONS = [
+  { value: 'system', label: 'Auto', ariaLabel: 'Use system theme', Icon: Monitor },
+  { value: 'light', label: 'Light', ariaLabel: 'Use light theme', Icon: Sun },
+  { value: 'dark', label: 'Dark', ariaLabel: 'Use dark theme', Icon: Moon }
+];
+
+function getInitialThemePreference() {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    return VALID_THEMES.includes(saved) ? saved : 'system';
+  } catch {
+    return 'system';
+  }
+}
+
+function getSystemTheme() {
+  if (typeof window === 'undefined' || !window.matchMedia) return 'light';
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
 
 function getTodayKey() {
   const now = new Date();
@@ -61,6 +86,38 @@ function defaultPriceForBracket(bracket) {
   }
 }
 
+function ThemeSwitcher({ preference, onChange, showLabels = false }) {
+  return (
+    <div
+      role="group"
+      aria-label="Color theme"
+      className="inline-flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-0.5 no-print"
+    >
+      {THEME_OPTIONS.map(({ value, label, ariaLabel, Icon }) => {
+        const active = preference === value;
+        return (
+          <button
+            key={value}
+            type="button"
+            onClick={() => onChange(value)}
+            aria-pressed={active}
+            aria-label={ariaLabel}
+            title={ariaLabel}
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+              active
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs ring-1 ring-[var(--border-strong)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            {showLabels && <span className="hidden md:inline">{label}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function App() {
   const [items, setItems] = useState(() => {
     try {
@@ -70,6 +127,10 @@ export default function App() {
       return [];
     }
   });
+
+  const [themePreference, setThemePreference] = useState(getInitialThemePreference);
+  const [systemTheme, setSystemTheme] = useState(getSystemTheme);
+  const resolvedTheme = themePreference === 'system' ? systemTheme : themePreference;
 
   const [screen, setScreen] = useState('capture'); // 'capture' | 'log'
   const [logTab, setLogTab] = useState('live'); // 'live' | 'report'
@@ -88,6 +149,33 @@ export default function App() {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const fileInputRef = useRef(null);
+  const descriptionInputRef = useRef(null);
+
+  // Listen for OS color-scheme changes
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleChange = (e) => setSystemTheme(e.matches ? 'dark' : 'light');
+    media.addEventListener('change', handleChange);
+    return () => media.removeEventListener('change', handleChange);
+  }, []);
+
+  // Apply and persist active theme
+  useEffect(() => {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, themePreference);
+    } catch {
+      // Ignore storage errors
+    }
+    const root = document.documentElement;
+    root.dataset.theme = resolvedTheme;
+    root.style.colorScheme = resolvedTheme;
+
+    const themeColorMeta = document.getElementById('theme-color-meta');
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute('content', resolvedTheme === 'dark' ? '#181213' : '#FAF6F4');
+    }
+  }, [themePreference, resolvedTheme]);
 
   useEffect(() => {
     try {
@@ -108,6 +196,30 @@ export default function App() {
   useEffect(() => {
     return () => stopCamera();
   }, []);
+
+  // Keyboard Escape support for overlays/dialogs
+  useEffect(() => {
+    if (!cameraOpen && !draft) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (draft && !analyzing) {
+          setDraft(null);
+        } else if (cameraOpen) {
+          stopCamera();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [cameraOpen, draft, analyzing]);
+
+  // Move focus into the confirmation modal when it opens
+  const isConfirmModalOpen = Boolean(draft && !analyzing);
+  useEffect(() => {
+    if (isConfirmModalOpen) {
+      descriptionInputRef.current?.focus();
+    }
+  }, [isConfirmModalOpen]);
 
   const startCamera = async () => {
     setCameraError('');
@@ -403,13 +515,18 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#181213] text-[#F5EFEF] flex flex-col max-w-md mx-auto relative overflow-x-hidden">
+    <div
+      className={`min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)] flex flex-col mx-auto relative overflow-x-hidden transition-colors duration-150 ${
+        screen === 'log' ? 'max-w-md md:max-w-2xl' : 'max-w-md'
+      }`}
+    >
       <input
         ref={fileInputRef}
         type="file"
         accept="image/*"
         capture="environment"
         onChange={handleFileUpload}
+        aria-label="Upload gift photo"
         className="hidden"
       />
 
@@ -417,69 +534,87 @@ export default function App() {
       {screen === 'capture' && (
         <div className="flex-1 flex flex-col justify-between px-5 pt-5 pb-8">
           {/* Top Bar */}
-          <header className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#2D6A4F] ring-2 ring-[#F2D0A9]/40" />
-              <span className="text-base font-semibold tracking-tight text-[#F5EFEF]">
+          <header className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                aria-hidden="true"
+                className="inline-block w-2.5 h-2.5 rounded-full bg-[var(--accent-green-dot)] ring-2 ring-[var(--accent-gold-ring)] shrink-0"
+              />
+              <span className="text-base font-semibold tracking-tight text-[var(--text-primary)] truncate">
                 SHARE ToyBank
               </span>
             </div>
-            <button
-              onClick={() => setScreen('log')}
-              className="text-sm font-medium text-[#E8A8B3] hover:text-[#F2D0A9] transition-colors py-1 px-2"
-            >
-              Today’s log
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <ThemeSwitcher preference={themePreference} onChange={setThemePreference} />
+              <button
+                type="button"
+                onClick={() => setScreen('log')}
+                className="text-sm font-semibold text-[var(--accent-link)] hover:text-[var(--accent-link-hover)] underline-offset-4 hover:underline transition-colors py-1 px-2 rounded-lg cursor-pointer"
+              >
+                Today’s log
+              </button>
+            </div>
           </header>
 
           {/* Centerpiece Capture Action */}
           <main className="flex flex-col items-center text-center my-auto py-8">
             <button
+              type="button"
               onClick={startCamera}
               disabled={analyzing}
-              aria-label="Snap a gift to log it"
-              className="group relative w-60 h-60 rounded-full bg-[#4A141D] flex items-center justify-center shadow-[0_0_60px_rgba(126,30,43,0.45)] active:scale-95 transition-transform focus:outline-none"
+              aria-label="Snap a gift"
+              style={{ boxShadow: '0 0 60px var(--accent-primary-glow)' }}
+              className="group relative w-60 h-60 rounded-full bg-[var(--accent-primary-soft)] flex items-center justify-center active:scale-95 transition-transform cursor-pointer disabled:opacity-60"
             >
-              {/* Subtle festive pine & gold halo */}
-              <span className="absolute inset-1.5 rounded-full border border-[#F2D0A9]/20 pointer-events-none" />
-              <div className="w-40 h-40 rounded-[36px] bg-[#7E1E2B] group-hover:bg-[#912332] flex items-center justify-center shadow-inner transition-colors">
-                <Camera className="w-14 h-14 text-[#3D0D14] stroke-[2.2]" />
+              {/* Subtle festive halo */}
+              <span
+                aria-hidden="true"
+                className="absolute inset-1.5 rounded-full border border-[var(--accent-primary-ring)] pointer-events-none"
+              />
+              <div className="w-40 h-40 rounded-[36px] bg-[var(--accent-primary)] group-hover:bg-[var(--accent-primary-hover)] flex items-center justify-center shadow-inner transition-colors">
+                <Camera
+                  className="w-14 h-14 text-[var(--accent-on-primary)] stroke-[2.2]"
+                  aria-hidden="true"
+                />
               </div>
             </button>
 
-            <h1 className="mt-8 text-[28px] leading-tight font-semibold tracking-tight text-[#F5EFEF]">
-              Snap a gift to log
-              <br />
-              it
+            <h1 className="mt-8 text-[28px] leading-tight font-semibold tracking-tight text-[var(--text-primary)]">
+              Snap a gift
             </h1>
 
-            <p className="mt-3 max-w-[270px] text-sm leading-relaxed text-[#B8A8AA]">
+            <p className="mt-3 max-w-[270px] text-sm leading-relaxed text-[var(--text-muted)]">
               AI names it and suggests the age group and value. You check, then save.
             </p>
 
             <button
+              type="button"
               onClick={() => setScreen('log')}
-              className="mt-6 text-sm font-medium text-[#D6C6C8] hover:text-white transition-colors"
+              className="mt-6 text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline-offset-4 hover:underline transition-colors px-3 py-1.5 rounded-lg cursor-pointer"
             >
               {todayCount} {todayCount === 1 ? 'gift' : 'gifts'} logged today
             </button>
           </main>
 
           {/* Subtle Bottom Quick Actions */}
-          <footer className="flex items-center justify-center gap-6 text-xs text-[#9E8B8E]">
+          <footer className="flex items-center justify-center gap-6 text-xs font-medium text-[var(--text-muted)]">
             <button
+              type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex items-center gap-1.5 hover:text-[#F2D0A9] transition-colors py-2"
+              className="flex items-center gap-1.5 hover:text-[var(--accent-link)] transition-colors py-2 px-2 rounded-lg cursor-pointer"
             >
-              <Upload className="w-3.5 h-3.5" />
+              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
               Upload photo
             </button>
-            <span className="text-[#3A2B2D]">•</span>
+            <span aria-hidden="true" className="text-[var(--border-strong)]">
+              •
+            </span>
             <button
+              type="button"
               onClick={openManualEntry}
-              className="flex items-center gap-1.5 hover:text-[#F2D0A9] transition-colors py-2"
+              className="flex items-center gap-1.5 hover:text-[var(--accent-link)] transition-colors py-2 px-2 rounded-lg cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
               Manual entry
             </button>
           </footer>
@@ -490,320 +625,462 @@ export default function App() {
       {screen === 'log' && (
         <div className="flex-1 flex flex-col px-4 pt-4 pb-10">
           {/* Header Row */}
-          <div className="flex items-center justify-between no-print">
+          <header className="flex items-center justify-between gap-2 no-print">
             <button
+              type="button"
               onClick={() => setScreen('capture')}
-              className="flex items-center gap-1 text-sm font-medium text-[#E8A8B3] hover:text-white py-1"
+              className="flex items-center gap-1 text-sm font-semibold text-[var(--accent-link)] hover:text-[var(--accent-link-hover)] py-1 px-1.5 rounded-lg cursor-pointer"
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               Capture
             </button>
-            <div className="flex items-center gap-1.5 text-xs font-medium text-[#74C69D]">
-              <span className="w-2 h-2 rounded-full bg-[#40916C] animate-pulse" />
-              Local Device
-            </div>
-          </div>
 
-          <h1 className="mt-2 text-2xl font-bold tracking-tight text-[#F5EFEF]">Today’s log</h1>
-
-          {/* Segmented Switcher */}
-          <div className="mt-4 grid grid-cols-2 rounded-full border border-[#3A2A2D] bg-[#21181A] p-0.5 no-print">
-            <button
-              onClick={() => setLogTab('live')}
-              className={`py-2 text-xs font-semibold rounded-full transition-colors ${
-                logTab === 'live'
-                  ? 'bg-[#7E1E2B] text-white shadow'
-                  : 'text-[#CBBEC0] hover:text-white'
-              }`}
-            >
-              Live log
-            </button>
-            <button
-              onClick={() => setLogTab('report')}
-              className={`py-2 text-xs font-semibold rounded-full transition-colors ${
-                logTab === 'report'
-                  ? 'bg-[#7E1E2B] text-white shadow'
-                  : 'text-[#CBBEC0] hover:text-white'
-              }`}
-            >
-              End-of-day report
-            </button>
-          </div>
-
-          {/* Day Selector & CSV Button */}
-          <div className="mt-4 flex items-center justify-between gap-2 no-print">
             <div className="flex items-center gap-2.5">
-              <label htmlFor="day-select" className="text-xs text-[#B8A8AA]">
-                Day
-              </label>
-              <select
-                id="day-select"
-                value={selectedDay}
-                onChange={(e) => setSelectedDay(e.target.value)}
-                className="bg-[#261C1E] border border-[#3B2B2E] text-[#F5EFEF] text-xs font-medium rounded-lg px-3 py-1.5 focus:outline-none focus:border-[#E8A8B3]"
+              <ThemeSwitcher
+                preference={themePreference}
+                onChange={setThemePreference}
+                showLabels
+              />
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-green-text)]">
+                <span
+                  aria-hidden="true"
+                  className="w-2 h-2 rounded-full bg-[var(--accent-green-dot)] animate-pulse"
+                />
+                <span>Local Device</span>
+              </div>
+            </div>
+          </header>
+
+          <main className="flex-1 flex flex-col">
+            <h1 className="mt-2 text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+              Today’s log
+            </h1>
+
+            {/* Segmented Switcher */}
+            <div
+              role="tablist"
+              aria-label="Log views"
+              className="mt-4 grid grid-cols-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-0.5 no-print"
+            >
+              <button
+                type="button"
+                role="tab"
+                id="tab-live"
+                aria-selected={logTab === 'live'}
+                aria-controls="panel-live"
+                onClick={() => setLogTab('live')}
+                className={`py-2 text-xs font-semibold rounded-full transition-colors cursor-pointer ${
+                  logTab === 'live'
+                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
               >
-                {availableDays.map((day) => (
-                  <option key={day} value={day}>
-                    {formatDisplayDate(day)}
-                  </option>
-                ))}
-              </select>
+                Live log
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-report"
+                aria-selected={logTab === 'report'}
+                aria-controls="panel-report"
+                onClick={() => setLogTab('report')}
+                className={`py-2 text-xs font-semibold rounded-full transition-colors cursor-pointer ${
+                  logTab === 'report'
+                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                End-of-day report
+              </button>
             </div>
 
-            <button
-              onClick={downloadCsv}
-              disabled={dayItems.length === 0}
-              className="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-[#1B4332] text-[#D8F3DC] hover:bg-[#2D6A4F] disabled:opacity-40 transition-colors"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Download CSV
-            </button>
-          </div>
+            {/* Day Selector & CSV Button */}
+            <div className="mt-4 flex items-center justify-between gap-2 no-print">
+              <div className="flex items-center gap-2.5">
+                <label htmlFor="day-select" className="text-xs font-medium text-[var(--text-muted)]">
+                  Day
+                </label>
+                <select
+                  id="day-select"
+                  value={selectedDay}
+                  onChange={(e) => setSelectedDay(e.target.value)}
+                  className="bg-[var(--bg-input)] border border-[var(--border-strong)] text-[var(--text-primary)] text-xs font-medium rounded-lg px-3 py-1.5"
+                >
+                  {availableDays.map((day) => (
+                    <option key={day} value={day}>
+                      {formatDisplayDate(day)}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-          {/* TAB 1: LIVE LOG */}
-          {logTab === 'live' && (
-            <div className="mt-4 flex-1 flex flex-col">
-              {dayItems.length === 0 ? (
-                <div className="my-auto py-16 text-center">
-                  <p className="text-sm text-[#9E8B8E]">No gifts logged for this day yet.</p>
-                  <button
-                    onClick={() => setScreen('capture')}
-                    className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#7E1E2B] text-xs font-semibold text-white"
-                  >
-                    <Camera className="w-4 h-4" />
-                    Snap first gift
-                  </button>
+              <button
+                type="button"
+                onClick={downloadCsv}
+                disabled={dayItems.length === 0}
+                className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-[var(--accent-green)] text-[var(--accent-green-on)] hover:bg-[var(--accent-green-hover)] disabled:opacity-45 transition-colors cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                Download CSV
+              </button>
+            </div>
+
+            {/* TAB 1: LIVE LOG */}
+            {logTab === 'live' && (
+              <div
+                id="panel-live"
+                role="tabpanel"
+                aria-labelledby="tab-live"
+                className="mt-4 flex-1 flex flex-col"
+              >
+                {dayItems.length === 0 ? (
+                  <div className="my-auto py-16 text-center">
+                    <p className="text-sm text-[var(--text-muted)]">
+                      No gifts logged for this day yet.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setScreen('capture')}
+                      className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] text-xs font-semibold text-[var(--accent-on-primary)] transition-colors cursor-pointer"
+                    >
+                      <Camera className="w-4 h-4" aria-hidden="true" />
+                      Snap first gift
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="divide-y divide-[var(--border-subtle)]">
+                      {dayItems.map((item) => (
+                        <div key={item.id} className="py-3.5 flex items-center gap-3">
+                          {item.thumbnail ? (
+                            <img
+                              src={item.thumbnail}
+                              alt={item.description}
+                              className="w-11 h-11 rounded-full object-cover bg-[var(--bg-surface-subtle)] shrink-0 border border-[var(--border-subtle)]"
+                            />
+                          ) : (
+                            <div
+                              aria-hidden="true"
+                              className="w-11 h-11 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0 text-xs font-semibold text-[var(--accent-gold-text)]"
+                            >
+                              {item.quantity > 1 ? `x${item.quantity}` : '🎁'}
+                            </div>
+                          )}
+
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium text-[var(--text-primary)] truncate">
+                              {item.description}
+                              {item.quantity > 1 ? ` (x${item.quantity})` : ''}
+                            </p>
+                            <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                              Ages {item.ageGroup} · {item.timeStr}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                              {item.valueBracket}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => deleteItem(item.id)}
+                              aria-label={`Delete ${item.description}`}
+                              className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--accent-link)] hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="mt-6 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={clearSelectedDay}
+                        className="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--accent-link)] underline-offset-4 hover:underline transition-colors py-1 px-2 rounded-lg cursor-pointer"
+                      >
+                        Clear day ({dayItems.length})
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* TAB 2: END-OF-DAY REPORT */}
+            {logTab === 'report' && (
+              <div
+                id="panel-report"
+                role="tabpanel"
+                aria-labelledby="tab-report"
+                className="mt-4 space-y-6"
+              >
+                <p className="text-xs font-medium text-[var(--text-muted)]">
+                  {formatLongDate(selectedDay)}
+                </p>
+
+                {/* 3 Summary Stat Cards */}
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-3 shadow-2xs">
+                    <div className="text-2xl font-bold text-[var(--text-primary)]">
+                      {stats.totalGifts}
+                    </div>
+                    <div className="text-[11px] font-medium text-[var(--text-muted)] mt-1">
+                      Total gifts
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-3 shadow-2xs">
+                    <div className="text-2xl font-bold text-[var(--text-primary)]">
+                      {stats.entries}
+                    </div>
+                    <div className="text-[11px] font-medium text-[var(--text-muted)] mt-1">
+                      Log entries
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-3 shadow-2xs">
+                    <div className="text-2xl font-bold text-[var(--accent-gold-text)]">
+                      ${stats.totalValue.toFixed(2)}
+                    </div>
+                    <div className="text-[11px] font-medium text-[var(--text-muted)] mt-1">
+                      Est. value
+                    </div>
+                  </div>
                 </div>
-              ) : (
-                <>
-                  <div className="divide-y divide-[#2B2022]">
-                    {dayItems.map((item) => (
-                      <div key={item.id} className="py-3.5 flex items-center gap-3">
-                        {item.thumbnail ? (
-                          <img
-                            src={item.thumbnail}
-                            alt={item.description}
-                            className="w-11 h-11 rounded-full object-cover bg-[#2A1F21] shrink-0 border border-[#3D2D30]"
+
+                {/* By Age Group Bars */}
+                <section aria-labelledby="heading-age-group">
+                  <h2
+                    id="heading-age-group"
+                    className="text-sm font-semibold text-[var(--text-primary)] mb-2.5"
+                  >
+                    By age group
+                  </h2>
+                  <div className="space-y-2.5">
+                    {AGE_GROUPS.map((group) => {
+                      const count = stats.ageCounts[group];
+                      const pct = count > 0 ? Math.max(8, (count / stats.maxAge) * 100) : 0;
+                      return (
+                        <div key={group} className="flex items-center gap-3 text-xs">
+                          <span className="w-11 text-[var(--text-secondary)] font-medium">
+                            {group}
+                          </span>
+                          <div
+                            role="progressbar"
+                            aria-label={`Age group ${group}: ${count} gifts`}
+                            aria-valuenow={count}
+                            aria-valuemin={0}
+                            aria-valuemax={stats.maxAge}
+                            className="flex-1 h-2.5 rounded-full bg-[var(--bar-track)] overflow-hidden"
+                          >
+                            {pct > 0 && (
+                              <div
+                                className="h-full rounded-full bg-[var(--bar-age)]"
+                                style={{ width: `${pct}%` }}
+                              />
+                            )}
+                          </div>
+                          <span className="w-5 text-right font-semibold text-[var(--text-primary)]">
+                            {count}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {/* By Estimated Value Bars */}
+                <section aria-labelledby="heading-value-bracket">
+                  <h2
+                    id="heading-value-bracket"
+                    className="text-sm font-semibold text-[var(--text-primary)] mb-2.5"
+                  >
+                    By estimated value
+                  </h2>
+                  <div className="space-y-2.5">
+                    {VALUE_BRACKETS.map((bracket) => {
+                      const count = stats.valueCounts[bracket];
+                      const pct = count > 0 ? Math.max(8, (count / stats.maxVal) * 100) : 0;
+                      return (
+                        <div key={bracket} className="flex items-center gap-3 text-xs">
+                          <span className="w-12 text-[var(--text-secondary)] font-medium">
+                            {bracket}
+                          </span>
+                          <div
+                            role="progressbar"
+                            aria-label={`Value bracket ${bracket}: ${count} gifts`}
+                            aria-valuenow={count}
+                            aria-valuemin={0}
+                            aria-valuemax={stats.maxVal}
+                            className="flex-1 h-2.5 rounded-full bg-[var(--bar-track)] overflow-hidden"
+                          >
+                            {pct > 0 && (
+                              <div
+                                className="h-full rounded-full bg-[var(--bar-value)]"
+                                style={{ width: `${pct}%` }}
+                              />
+                            )}
+                          </div>
+                          <span className="w-5 text-right font-semibold text-[var(--text-primary)]">
+                            {count}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {/* Binder Matrix Table */}
+                <section aria-labelledby="heading-kiosk-sheet">
+                  <div className="flex items-center justify-between mb-2">
+                    <h2
+                      id="heading-kiosk-sheet"
+                      className="text-sm font-semibold text-[var(--text-primary)]"
+                    >
+                      Kiosk log sheet
+                    </h2>
+                    <div className="flex items-center gap-2 no-print">
+                      <button
+                        type="button"
+                        onClick={copySummary}
+                        className="flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-subtle)] border border-[var(--border-strong)] text-[var(--text-secondary)] transition-colors cursor-pointer"
+                      >
+                        {copied ? (
+                          <Check
+                            className="w-3 h-3 text-[var(--accent-green-text)]"
+                            aria-hidden="true"
                           />
                         ) : (
-                          <div className="w-11 h-11 rounded-full bg-[#2A1F21] border border-[#3D2D30] flex items-center justify-center shrink-0 text-xs font-semibold text-[#F2D0A9]">
-                            {item.quantity > 1 ? `x${item.quantity}` : '🎁'}
-                          </div>
+                          <Copy className="w-3 h-3" aria-hidden="true" />
                         )}
-
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium text-[#F5EFEF] truncate">
-                            {item.description}
-                            {item.quantity > 1 ? ` (x${item.quantity})` : ''}
-                          </p>
-                          <p className="text-xs text-[#A59496] mt-0.5">
-                            Ages {item.ageGroup} · {item.timeStr}
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-xs font-medium text-[#D6C6C8]">
-                            {item.valueBracket}
-                          </span>
-                          <button
-                            onClick={() => deleteItem(item.id)}
-                            aria-label="Delete item"
-                            className="p-1.5 text-[#8E7B7E] hover:text-[#E8A8B3] transition-colors"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                        <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => window.print()}
+                        className="flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-subtle)] border border-[var(--border-strong)] text-[var(--text-secondary)] transition-colors cursor-pointer"
+                      >
+                        <Printer className="w-3 h-3" aria-hidden="true" />
+                        Print
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="mt-6 flex justify-end">
-                    <button
-                      onClick={clearSelectedDay}
-                      className="text-xs text-[#9E8B8E] hover:text-[#E8A8B3] transition-colors"
-                    >
-                      Clear day ({dayItems.length})
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-
-          {/* TAB 2: END-OF-DAY REPORT */}
-          {logTab === 'report' && (
-            <div className="mt-4 space-y-6">
-              <p className="text-xs text-[#B8A8AA]">{formatLongDate(selectedDay)}</p>
-
-              {/* 3 Summary Stat Cards */}
-              <div className="grid grid-cols-3 gap-2.5">
-                <div className="rounded-xl bg-[#271D1F] border border-[#36282B] p-3">
-                  <div className="text-2xl font-bold text-[#F5EFEF]">{stats.totalGifts}</div>
-                  <div className="text-[11px] text-[#A59496] mt-1">Total gifts</div>
-                </div>
-                <div className="rounded-xl bg-[#271D1F] border border-[#36282B] p-3">
-                  <div className="text-2xl font-bold text-[#F5EFEF]">{stats.entries}</div>
-                  <div className="text-[11px] text-[#A59496] mt-1">Log entries</div>
-                </div>
-                <div className="rounded-xl bg-[#271D1F] border border-[#36282B] p-3">
-                  <div className="text-2xl font-bold text-[#F2D0A9]">
-                    ${stats.totalValue.toFixed(2)}
-                  </div>
-                  <div className="text-[11px] text-[#A59496] mt-1">Est. value</div>
-                </div>
-              </div>
-
-              {/* By Age Group Bars */}
-              <div>
-                <h2 className="text-sm font-semibold text-[#F5EFEF] mb-2.5">By age group</h2>
-                <div className="space-y-2.5">
-                  {AGE_GROUPS.map((group) => {
-                    const count = stats.ageCounts[group];
-                    const pct = count > 0 ? Math.max(8, (count / stats.maxAge) * 100) : 0;
-                    return (
-                      <div key={group} className="flex items-center gap-3 text-xs">
-                        <span className="w-11 text-[#CBBEC0] font-medium">{group}</span>
-                        <div className="flex-1 h-2.5 rounded-full bg-[#2B2022] overflow-hidden">
-                          {pct > 0 && (
-                            <div
-                              className="h-full rounded-full bg-[#E8A8B3]"
-                              style={{ width: `${pct}%` }}
-                            />
-                          )}
-                        </div>
-                        <span className="w-5 text-right font-semibold text-[#F5EFEF]">{count}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* By Estimated Value Bars */}
-              <div>
-                <h2 className="text-sm font-semibold text-[#F5EFEF] mb-2.5">By estimated value</h2>
-                <div className="space-y-2.5">
-                  {VALUE_BRACKETS.map((bracket) => {
-                    const count = stats.valueCounts[bracket];
-                    const pct = count > 0 ? Math.max(8, (count / stats.maxVal) * 100) : 0;
-                    return (
-                      <div key={bracket} className="flex items-center gap-3 text-xs">
-                        <span className="w-12 text-[#CBBEC0] font-medium">{bracket}</span>
-                        <div className="flex-1 h-2.5 rounded-full bg-[#2B2022] overflow-hidden">
-                          {pct > 0 && (
-                            <div
-                              className="h-full rounded-full bg-[#E8A8B3]"
-                              style={{ width: `${pct}%` }}
-                            />
-                          )}
-                        </div>
-                        <span className="w-5 text-right font-semibold text-[#F5EFEF]">{count}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Binder Matrix Table */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <h2 className="text-sm font-semibold text-[#F5EFEF]">Kiosk log sheet</h2>
-                  <div className="flex items-center gap-2 no-print">
-                    <button
-                      onClick={copySummary}
-                      className="flex items-center gap-1 text-[11px] px-2.5 py-1 rounded bg-[#271D1F] border border-[#3A2A2D] text-[#D6C6C8]"
-                    >
-                      {copied ? <Check className="w-3 h-3 text-[#74C69D]" /> : <Copy className="w-3 h-3" />}
-                      {copied ? 'Copied' : 'Copy'}
-                    </button>
-                    <button
-                      onClick={() => window.print()}
-                      className="flex items-center gap-1 text-[11px] px-2.5 py-1 rounded bg-[#271D1F] border border-[#3A2A2D] text-[#D6C6C8]"
-                    >
-                      <Printer className="w-3 h-3" />
-                      Print
-                    </button>
-                  </div>
-                </div>
-
-                <div className="overflow-x-auto rounded-xl border border-[#332528] bg-[#21181A]">
-                  <table className="w-full text-[11px] text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-[#332528] text-[#B8A8AA]">
-                        <th className="py-2 px-2.5 font-medium">Gift description</th>
-                        <th className="py-2 px-1.5 text-center font-medium">Qty</th>
-                        {AGE_GROUPS.map((g) => (
-                          <th key={g} className="py-2 px-1.5 text-center font-medium whitespace-nowrap">
-                            {g}
+                  <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xs">
+                    <table className="w-full text-[11px] text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)]">
+                          <th scope="col" className="py-2 px-2.5 font-semibold">
+                            Gift description
                           </th>
-                        ))}
-                        {VALUE_BRACKETS.map((v) => (
-                          <th key={v} className="py-2 px-1.5 text-center font-medium whitespace-nowrap">
-                            {v}
+                          <th scope="col" className="py-2 px-1.5 text-center font-semibold">
+                            Qty
                           </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#2B2022]">
-                      {dayItems.map((item) => (
-                        <tr key={item.id}>
-                          <td className="py-2 px-2.5 text-[#F5EFEF] max-w-[130px] truncate">
-                            {item.description}
-                          </td>
-                          <td className="py-2 px-1.5 text-center text-[#D6C6C8]">{item.quantity}</td>
                           {AGE_GROUPS.map((g) => (
-                            <td key={g} className="py-2 px-1.5 text-center text-[#E8A8B3]">
-                              {item.ageGroup === g ? '✓' : ''}
+                            <th
+                              scope="col"
+                              key={g}
+                              className="py-2 px-1.5 text-center font-semibold whitespace-nowrap"
+                            >
+                              {g}
+                            </th>
+                          ))}
+                          {VALUE_BRACKETS.map((v) => (
+                            <th
+                              scope="col"
+                              key={v}
+                              className="py-2 px-1.5 text-center font-semibold whitespace-nowrap"
+                            >
+                              {v}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border-subtle)]">
+                        {dayItems.map((item) => (
+                          <tr key={item.id}>
+                            <td className="py-2 px-2.5 text-[var(--text-primary)] max-w-[130px] md:max-w-[200px] truncate">
+                              {item.description}
+                            </td>
+                            <td className="py-2 px-1.5 text-center text-[var(--text-secondary)]">
+                              {item.quantity}
+                            </td>
+                            {AGE_GROUPS.map((g) => (
+                              <td
+                                key={g}
+                                className="py-2 px-1.5 text-center font-bold text-[var(--accent-link)]"
+                              >
+                                {item.ageGroup === g ? (
+                                  <span aria-label={`Age ${g}`}>✓</span>
+                                ) : (
+                                  ''
+                                )}
+                              </td>
+                            ))}
+                            {VALUE_BRACKETS.map((v) => (
+                              <td
+                                key={v}
+                                className="py-2 px-1.5 text-center font-bold text-[var(--accent-green-text)]"
+                              >
+                                {item.valueBracket === v ? (
+                                  <span aria-label={`Value ${v}`}>✓</span>
+                                ) : (
+                                  ''
+                                )}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr className="border-t border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] font-semibold text-[var(--accent-gold-text)]">
+                          <td className="py-2 px-2.5">Page totals</td>
+                          <td className="py-2 px-1.5 text-center">{stats.totalGifts}</td>
+                          {AGE_GROUPS.map((g) => (
+                            <td key={g} className="py-2 px-1.5 text-center">
+                              {stats.ageCounts[g]}
                             </td>
                           ))}
                           {VALUE_BRACKETS.map((v) => (
-                            <td key={v} className="py-2 px-1.5 text-center text-[#74C69D]">
-                              {item.valueBracket === v ? '✓' : ''}
+                            <td key={v} className="py-2 px-1.5 text-center">
+                              {stats.valueCounts[v]}
                             </td>
                           ))}
                         </tr>
-                      ))}
-                    </tbody>
-                    <tfoot>
-                      <tr className="border-t border-[#3E2D30] bg-[#271D1F] font-semibold text-[#F2D0A9]">
-                        <td className="py-2 px-2.5">Page totals</td>
-                        <td className="py-2 px-1.5 text-center">{stats.totalGifts}</td>
-                        {AGE_GROUPS.map((g) => (
-                          <td key={g} className="py-2 px-1.5 text-center">
-                            {stats.ageCounts[g]}
-                          </td>
-                        ))}
-                        {VALUE_BRACKETS.map((v) => (
-                          <td key={v} className="py-2 px-1.5 text-center">
-                            {stats.valueCounts[v]}
-                          </td>
-                        ))}
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
+                      </tfoot>
+                    </table>
+                  </div>
+                </section>
               </div>
-            </div>
-          )}
+            )}
+          </main>
         </div>
       )}
 
       {/* LIVE CAMERA VIEWFINDER OVERLAY */}
       {cameraOpen && (
-        <div className="fixed inset-0 z-50 bg-black flex flex-col justify-between">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Camera viewfinder"
+          className="fixed inset-0 z-50 bg-black flex flex-col justify-between"
+        >
           <div className="flex items-center justify-between p-4 bg-gradient-to-b from-black/80 to-transparent z-10">
             <button
+              type="button"
               onClick={stopCamera}
-              className="px-3 py-1.5 rounded-full bg-white/15 text-white text-xs font-medium"
+              className="px-3 py-1.5 rounded-full bg-white/20 hover:bg-white/30 text-white text-xs font-semibold transition-colors cursor-pointer"
             >
               Cancel
             </button>
-            <span className="text-xs font-medium text-[#F2D0A9]">Center gift in frame</span>
+            <span className="text-xs font-semibold text-[#F2D0A9]">Center gift in frame</span>
             <button
+              type="button"
               onClick={() => {
                 stopCamera();
                 fileInputRef.current?.click();
               }}
-              className="px-3 py-1.5 rounded-full bg-white/15 text-white text-xs font-medium"
+              className="px-3 py-1.5 rounded-full bg-white/20 hover:bg-white/30 text-white text-xs font-semibold transition-colors cursor-pointer"
             >
               Gallery
             </button>
@@ -811,15 +1088,16 @@ export default function App() {
 
           <div className="relative flex-1 flex items-center justify-center overflow-hidden">
             {cameraError ? (
-              <div className="px-6 text-center space-y-4">
-                <AlertCircle className="w-10 h-10 text-[#E8A8B3] mx-auto" />
-                <p className="text-sm text-white/90">{cameraError}</p>
+              <div role="alert" className="px-6 text-center space-y-4">
+                <AlertCircle className="w-10 h-10 text-[#F0B6C0] mx-auto" aria-hidden="true" />
+                <p className="text-sm text-white">{cameraError}</p>
                 <button
+                  type="button"
                   onClick={() => {
                     stopCamera();
                     fileInputRef.current?.click();
                   }}
-                  className="px-4 py-2 rounded-full bg-[#7E1E2B] text-white text-xs font-semibold"
+                  className="px-4 py-2 rounded-full bg-[#8F2231] hover:bg-[#A62A3B] text-white text-xs font-semibold cursor-pointer"
                 >
                   Choose Photo Instead
                 </button>
@@ -833,19 +1111,23 @@ export default function App() {
                   muted
                   className="w-full h-full object-cover"
                 />
-                <div className="pointer-events-none absolute w-64 h-64 rounded-3xl border-2 border-[#F2D0A9]/60 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute w-64 h-64 rounded-3xl border-2 border-[#F2D0A9]/70 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]"
+                />
               </>
             )}
           </div>
 
           <div className="p-8 bg-gradient-to-t from-black/90 to-transparent flex items-center justify-center">
             <button
+              type="button"
               onClick={handleCaptureFrame}
               disabled={!!cameraError}
               aria-label="Take photo"
-              className="w-20 h-20 rounded-full border-4 border-white flex items-center justify-center active:scale-90 transition-transform disabled:opacity-40"
+              className="w-20 h-20 rounded-full border-4 border-white flex items-center justify-center active:scale-90 transition-transform disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
             >
-              <span className="w-16 h-16 rounded-full bg-[#7E1E2B]" />
+              <span className="w-16 h-16 rounded-full bg-[#8F2231]" />
             </button>
           </div>
         </div>
@@ -853,119 +1135,170 @@ export default function App() {
 
       {/* ANALYZING SPINNER OVERLAY */}
       {analyzing && (
-        <div className="fixed inset-0 z-50 bg-[#181213]/90 backdrop-blur-sm flex flex-col items-center justify-center px-6 text-center">
-          <div className="w-16 h-16 rounded-full bg-[#7E1E2B]/30 border border-[#E8A8B3]/40 flex items-center justify-center animate-pulse">
-            <Sparkles className="w-8 h-8 text-[#F2D0A9]" />
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-0 z-50 bg-[var(--bg-overlay)] backdrop-blur-sm flex flex-col items-center justify-center px-6 text-center"
+        >
+          <div className="w-16 h-16 rounded-full bg-[var(--accent-primary-soft)] border border-[var(--accent-primary-ring)] flex items-center justify-center animate-pulse">
+            <Sparkles className="w-8 h-8 text-[var(--accent-link)]" aria-hidden="true" />
           </div>
-          <p className="mt-4 text-base font-semibold text-[#F5EFEF]">Identifying gift…</p>
-          <p className="mt-1 text-xs text-[#B8A8AA]">Estimating age group and value</p>
+          <p className="mt-4 text-base font-semibold text-[var(--text-primary)]">
+            Identifying gift…
+          </p>
+          <p className="mt-1 text-xs text-[var(--text-muted)]">Estimating age group and value</p>
         </div>
       )}
 
       {/* CONFIRMATION MODAL */}
       {draft && !analyzing && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-3">
-          <div className="w-full max-w-md rounded-3xl bg-[#22181A] border border-[#3B2B2E] p-5 space-y-4 shadow-2xl">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-gift-title"
+          className="fixed inset-0 z-50 bg-[var(--bg-backdrop)] backdrop-blur-xs flex items-end sm:items-center justify-center p-3"
+        >
+          <div className="w-full max-w-md rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 {draft.thumbnail && (
                   <img
                     src={draft.thumbnail}
-                    alt="Captured gift"
-                    className="w-11 h-11 rounded-xl object-cover border border-[#3D2D30]"
+                    alt="Captured gift preview"
+                    className="w-11 h-11 rounded-xl object-cover border border-[var(--border-subtle)]"
                   />
                 )}
                 <div>
-                  <h2 className="text-base font-bold text-[#F5EFEF]">Confirm gift</h2>
-                  <p className="text-[11px] text-[#A59496]">Check details before logging</p>
+                  <h2
+                    id="confirm-gift-title"
+                    className="text-base font-bold text-[var(--text-primary)]"
+                  >
+                    Confirm gift
+                  </h2>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Check details before logging
+                  </p>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setDraft(null)}
-                className="p-1.5 rounded-full bg-[#2E2123] text-[#CBBEC0]"
+                aria-label="Close confirm gift dialog"
+                className="p-1.5 rounded-full bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] transition-colors cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
 
             {aiError && (
-              <div className="text-xs text-[#F2D0A9] bg-[#36241D] border border-[#5C3D2E] rounded-xl px-3 py-2">
-                {aiError}
+              <div
+                role="alert"
+                className="flex items-start gap-2 text-xs font-medium text-[var(--alert-text)] bg-[var(--alert-bg)] border border-[var(--alert-border)] rounded-xl px-3 py-2"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{aiError}</span>
               </div>
             )}
 
             {/* Description & Qty */}
             <div className="grid grid-cols-4 gap-2">
               <div className="col-span-3">
-                <label className="block text-[11px] text-[#B8A8AA] mb-1">Gift description</label>
+                <label
+                  htmlFor="gift-description"
+                  className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+                >
+                  Gift description
+                </label>
                 <input
+                  ref={descriptionInputRef}
+                  id="gift-description"
                   type="text"
                   value={draft.description}
                   onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                   placeholder="e.g., Lego City Fire Truck"
-                  className="w-full rounded-xl bg-[#181213] border border-[#3B2B2E] px-3 py-2 text-sm text-[#F5EFEF] focus:outline-none focus:border-[#E8A8B3]"
+                  className="w-full rounded-xl bg-[var(--bg-input)] border border-[var(--border-strong)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-[#B8A8AA] mb-1">Qty</label>
+                <label
+                  htmlFor="gift-quantity"
+                  className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+                >
+                  Qty
+                </label>
                 <input
+                  id="gift-quantity"
                   type="number"
                   min="1"
                   max="99"
                   value={draft.quantity}
                   onChange={(e) => setDraft({ ...draft, quantity: e.target.value })}
-                  className="w-full rounded-xl bg-[#181213] border border-[#3B2B2E] px-2.5 py-2 text-sm text-center text-[#F5EFEF] focus:outline-none focus:border-[#E8A8B3]"
+                  className="w-full rounded-xl bg-[var(--bg-input)] border border-[var(--border-strong)] px-2.5 py-2 text-sm text-center text-[var(--text-primary)]"
                 />
               </div>
             </div>
 
             {/* Age Group Pills */}
-            <div>
-              <label className="block text-[11px] text-[#B8A8AA] mb-1.5">Age group</label>
+            <fieldset>
+              <legend className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">
+                Age group
+              </legend>
               <div className="grid grid-cols-5 gap-1.5">
-                {AGE_GROUPS.map((group) => (
-                  <button
-                    key={group}
-                    type="button"
-                    onClick={() => setDraft({ ...draft, ageGroup: group })}
-                    className={`py-2 rounded-xl text-xs font-semibold border transition-colors ${
-                      draft.ageGroup === group
-                        ? 'bg-[#7E1E2B] border-[#E8A8B3] text-white'
-                        : 'bg-[#181213] border-[#332528] text-[#CBBEC0]'
-                    }`}
-                  >
-                    {group}
-                  </button>
-                ))}
+                {AGE_GROUPS.map((group) => {
+                  const selected = draft.ageGroup === group;
+                  return (
+                    <button
+                      key={group}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setDraft({ ...draft, ageGroup: group })}
+                      className={`py-2 px-1 rounded-xl text-xs font-semibold border transition-colors inline-flex items-center justify-center gap-0.5 cursor-pointer ${
+                        selected
+                          ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-[var(--accent-on-primary)] ring-2 ring-[var(--accent-primary-ring)]'
+                          : 'bg-[var(--bg-input)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-subtle)]'
+                      }`}
+                    >
+                      {selected && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
+                      <span>{group}</span>
+                    </button>
+                  );
+                })}
               </div>
-            </div>
+            </fieldset>
 
             {/* Estimated Value Pills */}
-            <div>
-              <label className="block text-[11px] text-[#B8A8AA] mb-1.5">Estimated value</label>
+            <fieldset>
+              <legend className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">
+                Estimated value
+              </legend>
               <div className="grid grid-cols-5 gap-1.5">
-                {VALUE_BRACKETS.map((bracket) => (
-                  <button
-                    key={bracket}
-                    type="button"
-                    onClick={() =>
-                      setDraft({
-                        ...draft,
-                        valueBracket: bracket,
-                        estimatedPrice: defaultPriceForBracket(bracket)
-                      })
-                    }
-                    className={`py-2 rounded-xl text-[11px] font-semibold border transition-colors ${
-                      draft.valueBracket === bracket
-                        ? 'bg-[#1B4332] border-[#74C69D] text-white'
-                        : 'bg-[#181213] border-[#332528] text-[#CBBEC0]'
-                    }`}
-                  >
-                    {bracket}
-                  </button>
-                ))}
+                {VALUE_BRACKETS.map((bracket) => {
+                  const selected = draft.valueBracket === bracket;
+                  return (
+                    <button
+                      key={bracket}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() =>
+                        setDraft({
+                          ...draft,
+                          valueBracket: bracket,
+                          estimatedPrice: defaultPriceForBracket(bracket)
+                        })
+                      }
+                      className={`py-2 px-0.5 rounded-xl text-[11px] font-semibold border transition-colors inline-flex items-center justify-center gap-0.5 cursor-pointer ${
+                        selected
+                          ? 'bg-[var(--accent-green)] border-[var(--accent-green)] text-[var(--accent-green-on)] ring-2 ring-[var(--accent-green-text)]/40'
+                          : 'bg-[var(--bg-input)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-subtle)]'
+                      }`}
+                    >
+                      {selected && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
+                      <span>{bracket}</span>
+                    </button>
+                  );
+                })}
               </div>
-            </div>
+            </fieldset>
 
             {/* Action Buttons */}
             <div className="pt-1 flex items-center gap-2">
@@ -975,22 +1308,22 @@ export default function App() {
                   setDraft(null);
                   startCamera();
                 }}
-                className="px-3.5 py-2.5 rounded-xl bg-[#2E2123] text-xs font-medium text-[#D6C6C8] flex items-center gap-1.5"
+                className="px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-1.5 transition-colors cursor-pointer"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                 Retake
               </button>
               <button
                 type="button"
                 onClick={() => saveDraft(true)}
-                className="flex-1 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-xs font-semibold text-white"
+                className="flex-1 py-2.5 rounded-xl bg-[var(--accent-green)] hover:bg-[var(--accent-green-hover)] text-xs font-semibold text-[var(--accent-green-on)] transition-colors cursor-pointer"
               >
                 Save &amp; Next
               </button>
               <button
                 type="button"
                 onClick={() => saveDraft(false)}
-                className="flex-1 py-2.5 rounded-xl bg-[#7E1E2B] hover:bg-[#962433] text-xs font-semibold text-white"
+                className="flex-1 py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] text-xs font-semibold text-[var(--accent-on-primary)] transition-colors cursor-pointer"
               >
                 Save to Log
               </button>
