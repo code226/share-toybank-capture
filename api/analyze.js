@@ -22,11 +22,16 @@ Return ONLY valid JSON with these exact keys:
 - "valueBracket": strictly one of "$5-15", "$15-25", "$25-35", "$35-50", "$50+"
 - "estimatedPrice": realistic retail estimate in CAD as a number (e.g., 14.99)`;
 
+    const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
         body: JSON.stringify({
           contents: [
             {
@@ -37,8 +42,7 @@ Return ONLY valid JSON with these exact keys:
             }
           ],
           generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.2
+            responseMimeType: 'application/json'
           }
         })
       }
@@ -46,15 +50,18 @@ Return ONLY valid JSON with these exact keys:
 
     if (!response.ok) {
       const errorText = await response.text();
+      console.error(`Gemini API error (${response.status}) for model ${model}:`, errorText);
       return res.status(response.status).json({ error: errorText });
     }
 
     const data = await response.json();
-    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const rawText = parts.find((p) => !p.thought && typeof p.text === 'string')?.text || '{}';
     const parsed = JSON.parse(rawText);
 
     return res.status(200).json(parsed);
   } catch (err) {
+    console.error('Vision analysis failed:', err);
     return res.status(500).json({ error: err.message || 'Vision analysis failed' });
   }
 }
