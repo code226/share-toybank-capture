@@ -14,6 +14,7 @@ import {
   Upload,
   AlertCircle
 } from 'lucide-react';
+import { Analytics } from '@vercel/analytics/react';
 
 const AGE_GROUPS = ['0-3', '3-5', '6-9', '9-12', '12-17'];
 const VALUE_BRACKETS = ['$5-15', '$15-25', '$25-35', '$35-50', '$50+'];
@@ -997,6 +998,7 @@ export default function App() {
           </div>
         </div>
       )}
+      <Analytics />
     </div>
   );
 }
