@@ -23,5 +23,5 @@
 - [x] 4.1 Validate OpenSpec artifacts with `openspec validate user-feedback`
 - [x] 4.2 Run `node --check api/feedback.js` and `npm run build` with zero errors
 - [x] 4.3 Add unit (`tests/unit/`), contract (`tests/contract/`), component (`tests/component/`), integration (`tests/integration/`), and Playwright E2E (`e2e/user-feedback.spec.js`, desktop + mobile Chromium) test suites plus GitHub Actions CI (`.github/workflows/e2e.yml`), and verify all 29 tests pass (`npm run test` 19/19, `npm run test:e2e` 10/10)
-- [ ] 4.4 Provision a **Private** Vercel Blob store in Vercel Dashboard → Storage (or `vercel blob create-store toybank-feedback --access private`) linked to the project
-- [ ] 4.5 Verify a live deployed submission appears privately under Vercel Storage → Blob (`feedback/YYYY-MM-DD/`) and is unreadable without Vercel authentication
+- [x] 4.4 Provision a **Private** Vercel Blob store in Vercel Dashboard → Storage (or `vercel blob create-store toybank-feedback --access private`) linked to the project
+- [x] 4.5 Verify a live deployed submission appears privately under Vercel Storage → Blob (`feedback/YYYY-MM-DD/`) and is unreadable without Vercel authentication
