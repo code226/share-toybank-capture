@@ -17,7 +17,11 @@ import {
   Moon,
   Monitor,
   ImageOff,
-  Pencil
+  Pencil,
+  MessageSquare,
+  Smile,
+  Meh,
+  Frown
 } from 'lucide-react';
 import { Analytics } from '@vercel/analytics/react';
 
@@ -26,6 +30,13 @@ const VALUE_BRACKETS = ['$5-15', '$15-25', '$25-35', '$35-50', '$50+'];
 const STORAGE_KEY = 'share_toybank_local_log_v2';
 const THEME_STORAGE_KEY = 'share_toybank_theme_v1';
 const VALID_THEMES = ['system', 'light', 'dark'];
+const FEEDBACK_MAX_COMMENT = 500;
+
+const FEEDBACK_OPTIONS = [
+  { value: 'happy', label: 'Happy', Icon: Smile },
+  { value: 'meh', label: 'Meh', Icon: Meh },
+  { value: 'sad', label: 'Sad', Icon: Frown }
+];
 
 const THEME_OPTIONS = [
   { value: 'system', label: 'Auto', ariaLabel: 'Use system theme', Icon: Monitor },
@@ -86,6 +97,18 @@ function defaultPriceForBracket(bracket) {
     default:
       return 15.0;
   }
+}
+
+function getFocusableElements(container) {
+  if (!container) return [];
+  const candidates = Array.from(
+    container.querySelectorAll(
+      'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [href], [tabindex]:not([tabindex="-1"])'
+    )
+  );
+  return candidates.sort((a, b) =>
+    a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
+  );
 }
 
 function persistItemsSafely(nextItems) {
@@ -168,6 +191,13 @@ export default function App() {
   const [draft, setDraft] = useState(null);
   // Gift detail & edit dialog
   const [editingItem, setEditingItem] = useState(null);
+  // User feedback dialog (strictly in-memory; never written to device storage)
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackSentiment, setFeedbackSentiment] = useState('');
+  const [feedbackComment, setFeedbackComment] = useState('');
+  const [feedbackSubmitting, setFeedbackSubmitting] = useState(false);
+  const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
+  const [feedbackError, setFeedbackError] = useState('');
   const [copied, setCopied] = useState(false);
 
   const videoRef = useRef(null);
@@ -177,6 +207,10 @@ export default function App() {
   const editDialogRef = useRef(null);
   const editDescriptionInputRef = useRef(null);
   const editTriggerRef = useRef(null);
+  const feedbackDialogRef = useRef(null);
+  const feedbackFirstOptionRef = useRef(null);
+  const feedbackDoneButtonRef = useRef(null);
+  const feedbackTriggerRef = useRef(null);
 
   // Listen for OS color-scheme changes
   useEffect(() => {
@@ -227,12 +261,64 @@ export default function App() {
     });
   };
 
+  const openFeedbackDialog = (triggerEl) => {
+    feedbackTriggerRef.current = triggerEl || null;
+    setFeedbackSentiment('');
+    setFeedbackComment('');
+    setFeedbackSubmitting(false);
+    setFeedbackSubmitted(false);
+    setFeedbackError('');
+    setFeedbackOpen(true);
+  };
+
+  const closeFeedbackDialog = () => {
+    setFeedbackOpen(false);
+    setFeedbackSentiment('');
+    setFeedbackComment('');
+    setFeedbackSubmitting(false);
+    setFeedbackSubmitted(false);
+    setFeedbackError('');
+    requestAnimationFrame(() => {
+      feedbackTriggerRef.current?.focus();
+    });
+  };
+
+  const submitFeedback = async (e) => {
+    if (e) e.preventDefault();
+    if (!feedbackSentiment || feedbackSubmitting) return;
+    setFeedbackSubmitting(true);
+    setFeedbackError('');
+    try {
+      const res = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sentiment: feedbackSentiment,
+          comment: feedbackComment.trim(),
+          screen
+        })
+      });
+
+      if (!res.ok) {
+        throw new Error(`Feedback endpoint returned ${res.status}`);
+      }
+
+      setFeedbackSubmitted(true);
+    } catch {
+      setFeedbackError("Couldn't send feedback right now. Please try again.");
+    } finally {
+      setFeedbackSubmitting(false);
+    }
+  };
+
   // Keyboard Escape support for overlays/dialogs
   useEffect(() => {
-    if (!cameraOpen && !draft && !editingItem) return;
+    if (!cameraOpen && !draft && !editingItem && !feedbackOpen) return;
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
-        if (editingItem) {
+        if (feedbackOpen) {
+          if (!feedbackSubmitting) closeFeedbackDialog();
+        } else if (editingItem) {
           closeEditDialog();
         } else if (draft && !analyzing) {
           setDraft(null);
@@ -243,7 +329,32 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [cameraOpen, draft, analyzing, editingItem]);
+  }, [cameraOpen, draft, analyzing, editingItem, feedbackOpen, feedbackSubmitting]);
+
+  // Focus management for User Feedback dialog
+  useEffect(() => {
+    if (!feedbackOpen) return;
+    if (feedbackSubmitted) {
+      feedbackDoneButtonRef.current?.focus();
+    } else {
+      feedbackFirstOptionRef.current?.focus();
+    }
+  }, [feedbackOpen, feedbackSubmitted]);
+
+  const handleFeedbackDialogKeyDown = (e) => {
+    if (e.key !== 'Tab' || !feedbackDialogRef.current) return;
+    const focusable = getFocusableElements(feedbackDialogRef.current);
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
 
   // Move focus into the confirmation modal when it opens
   const isConfirmModalOpen = Boolean(draft && !analyzing);
@@ -261,9 +372,7 @@ export default function App() {
 
     const handleTrapTab = (e) => {
       if (e.key !== 'Tab' || !editDialogRef.current) return;
-      const focusable = editDialogRef.current.querySelectorAll(
-        'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [href], [tabindex]:not([tabindex="-1"])'
-      );
+      const focusable = getFocusableElements(editDialogRef.current);
       if (focusable.length === 0) return;
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
@@ -735,7 +844,7 @@ export default function App() {
           </main>
 
           {/* Subtle Bottom Quick Actions */}
-          <footer className="flex items-center justify-center gap-6 text-xs font-medium text-[var(--text-muted)]">
+          <footer className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs font-medium text-[var(--text-muted)] no-print">
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
@@ -754,6 +863,17 @@ export default function App() {
             >
               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
               Manual entry
+            </button>
+            <span aria-hidden="true" className="text-[var(--border-strong)]">
+              •
+            </span>
+            <button
+              type="button"
+              onClick={(e) => openFeedbackDialog(e.currentTarget)}
+              className="flex items-center gap-1.5 hover:text-[var(--accent-link)] transition-colors py-2 px-2 rounded-lg cursor-pointer"
+            >
+              <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+              Feedback
             </button>
           </footer>
         </div>
@@ -1199,6 +1319,17 @@ export default function App() {
               </div>
             )}
           </main>
+
+          <footer className="mt-8 pt-4 border-t border-[var(--border-subtle)] flex items-center justify-center no-print">
+            <button
+              type="button"
+              onClick={(e) => openFeedbackDialog(e.currentTarget)}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--accent-link)] transition-colors py-1.5 px-3 rounded-lg cursor-pointer"
+            >
+              <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+              Share feedback
+            </button>
+          </footer>
         </div>
       )}
 
@@ -1679,6 +1810,189 @@ export default function App() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* USER FEEDBACK DIALOG */}
+      {feedbackOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="feedback-dialog-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !feedbackSubmitting) {
+              closeFeedbackDialog();
+            }
+          }}
+          className="fixed inset-0 z-50 bg-[var(--bg-backdrop)] backdrop-blur-xs flex items-end sm:items-center justify-center p-3"
+        >
+          <div
+            ref={feedbackDialogRef}
+            onKeyDown={handleFeedbackDialogKeyDown}
+            className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-5 shadow-2xl"
+          >
+            {feedbackSubmitted ? (
+              <div role="status" aria-live="polite" className="space-y-5">
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={closeFeedbackDialog}
+                    aria-label="Close feedback dialog"
+                    className="p-1.5 rounded-full bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] transition-colors cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="flex flex-col items-center text-center px-2 pb-1">
+                  <div className="w-14 h-14 rounded-full bg-[var(--accent-green-soft)] flex items-center justify-center">
+                    <Check
+                      className="w-7 h-7 text-[var(--accent-green-text)] stroke-[2.5]"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <h2
+                    id="feedback-dialog-title"
+                    className="mt-4 text-lg font-bold text-[var(--text-primary)]"
+                  >
+                    Thank you!
+                  </h2>
+                  <p className="mt-1 text-sm text-[var(--text-muted)]">
+                    Your feedback was received.
+                  </p>
+                </div>
+
+                <button
+                  ref={feedbackDoneButtonRef}
+                  type="button"
+                  onClick={closeFeedbackDialog}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] text-sm font-semibold text-[var(--accent-on-primary)] transition-colors cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={submitFeedback} className="space-y-4">
+                {/* Dialog Header */}
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h2
+                      id="feedback-dialog-title"
+                      className="text-base font-bold text-[var(--text-primary)]"
+                    >
+                      Share feedback
+                    </h2>
+                    <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Tell us how your shift is going
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={closeFeedbackDialog}
+                    disabled={feedbackSubmitting}
+                    aria-label="Close feedback dialog"
+                    className="p-1.5 rounded-full bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] transition-colors cursor-pointer disabled:opacity-45"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+
+                {/* Happy / Meh / Sad Sentiment Selector */}
+                <fieldset>
+                  <legend className="block text-xs font-medium text-[var(--text-secondary)] mb-2">
+                    How was your experience?
+                  </legend>
+                  <div className="grid grid-cols-3 gap-2">
+                    {FEEDBACK_OPTIONS.map(({ value, label, Icon }, idx) => {
+                      const selected = feedbackSentiment === value;
+                      return (
+                        <button
+                          key={value}
+                          ref={idx === 0 ? feedbackFirstOptionRef : undefined}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => {
+                            setFeedbackSentiment(value);
+                            if (feedbackError) setFeedbackError('');
+                          }}
+                          className={`relative min-h-[78px] py-3 px-2 rounded-2xl border flex flex-col items-center justify-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                            selected
+                              ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-[var(--accent-on-primary)] ring-2 ring-[var(--accent-primary-ring)]'
+                              : 'bg-[var(--bg-input)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-subtle)]'
+                          }`}
+                        >
+                          {selected && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-[var(--accent-on-primary)] text-[var(--accent-primary)] flex items-center justify-center"
+                            >
+                              <Check className="w-3 h-3 stroke-[3]" />
+                            </span>
+                          )}
+                          <Icon className="w-6 h-6" aria-hidden="true" />
+                          <span>{label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+
+                {/* Optional Comment Textbox */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label
+                      htmlFor="feedback-comment"
+                      className="text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      Comments (optional)
+                    </label>
+                    <span className="text-[11px] text-[var(--text-muted)]" aria-live="polite">
+                      {feedbackComment.length}/{FEEDBACK_MAX_COMMENT}
+                    </span>
+                  </div>
+                  <textarea
+                    id="feedback-comment"
+                    rows={3}
+                    maxLength={FEEDBACK_MAX_COMMENT}
+                    value={feedbackComment}
+                    onChange={(e) => setFeedbackComment(e.target.value)}
+                    placeholder="What worked well or could be improved? (optional)"
+                    className="w-full rounded-xl bg-[var(--bg-input)] border border-[var(--border-strong)] px-3 py-2 text-base sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] resize-none"
+                  />
+                </div>
+
+                {/* Retryable Inline Error */}
+                {feedbackError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 text-xs font-medium text-[var(--alert-text)] bg-[var(--alert-bg)] border border-[var(--alert-border)] rounded-xl px-3 py-2"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{feedbackError}</span>
+                  </div>
+                )}
+
+                {/* Action Buttons */}
+                <div className="pt-1 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={closeFeedbackDialog}
+                    disabled={feedbackSubmitting}
+                    className="flex-1 py-2.5 px-3 rounded-xl bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-xs font-semibold text-[var(--text-primary)] transition-colors cursor-pointer disabled:opacity-45"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!feedbackSentiment || feedbackSubmitting}
+                    className="flex-1 py-2.5 px-3 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-45 text-xs font-semibold text-[var(--accent-on-primary)] transition-colors cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {feedbackSubmitting ? 'Sending…' : 'Send feedback'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         </div>
       )}
       <Analytics />
