@@ -520,6 +520,20 @@ export default function App() {
       stopCamera();
       await analyzeImagePayload(base64, thumbnail, photo);
     };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      stopCamera();
+      setAiError("Couldn't read that photo — enter details manually below.");
+      setDraft({
+        description: '',
+        quantity: 1,
+        ageGroup: '6-9',
+        valueBracket: '$15-25',
+        estimatedPrice: 20.0,
+        photo: null,
+        thumbnail: null
+      });
+    };
     img.src = url;
     e.target.value = '';
   };
@@ -771,7 +785,6 @@ export default function App() {
         ref={fileInputRef}
         type="file"
         accept="image/*"
-        capture="environment"
         onChange={handleFileUpload}
         aria-label="Upload gift photo"
         className="hidden"
