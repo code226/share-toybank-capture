@@ -208,9 +208,11 @@ test.describe('User feedback flow (Issue #5)', () => {
   }) => {
     await page.goto('/');
 
-    // Switch to Light theme and verify dialog opens cleanly
+    // Switch to Light theme via Settings and verify dialog opens cleanly
+    await page.getByRole('button', { name: 'Open settings' }).click();
     await page.getByRole('button', { name: 'Use light theme' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await page.getByRole('button', { name: 'Capture' }).click();
 
     const feedbackButton = page.getByRole('button', { name: 'Feedback' });
     await feedbackButton.click();
@@ -232,10 +234,12 @@ test.describe('User feedback flow (Issue #5)', () => {
     await expect(dialog).toBeHidden();
     await expect(feedbackButton).toBeFocused();
 
-    // Switch to Dark theme, reopen, and verify state was reset
+    // Switch to Dark theme via Settings, return, reopen, and verify state was reset
+    await page.getByRole('button', { name: 'Open settings' }).click();
     await page.getByRole('button', { name: 'Use dark theme' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await feedbackButton.click();
+    await page.getByRole('button', { name: 'Capture' }).click();
+    await page.getByRole('button', { name: 'Feedback' }).click();
     await expect(dialog.getByRole('button', { name: 'Happy' })).toHaveAttribute(
       'aria-pressed',
       'false'
