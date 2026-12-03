@@ -856,7 +856,6 @@ export default function App() {
               </span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
-              <ThemeSwitcher preference={themePreference} onChange={setThemePreference} />
               <button
                 type="button"
                 onClick={openSettings}
