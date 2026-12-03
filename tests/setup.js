@@ -6,6 +6,8 @@ afterEach(() => {
   cleanup();
   window.localStorage.clear();
   window.sessionStorage.clear();
+  document.documentElement.style.fontSize = '';
+  delete document.documentElement.dataset.fontScale;
 });
 
 if (typeof window !== 'undefined' && !window.matchMedia) {

@@ -129,6 +129,10 @@
 }
 
 @media print {
+  html {
+    font-size: 100% !important;
+  }
+
   :root,
   :root[data-theme="dark"],
   :root[data-theme="light"] {
