@@ -23,8 +23,16 @@
           document.documentElement.style.colorScheme = theme;
           var meta = document.getElementById('theme-color-meta');
           if (meta) meta.setAttribute('content', isDark ? '#181213' : '#FAF6F4');
+
+          var scaleMap = { sm: '87.5%', md: '100%', lg: '112.5%', xl: '125%' };
+          var savedScale = localStorage.getItem('share_toybank_font_scale_v1') || 'md';
+          var scaleId = scaleMap[savedScale] ? savedScale : 'md';
+          document.documentElement.dataset.fontScale = scaleId;
+          document.documentElement.style.fontSize = scaleMap[scaleId];
         } catch (e) {
           document.documentElement.dataset.theme = 'light';
+          document.documentElement.dataset.fontScale = 'md';
+          document.documentElement.style.fontSize = '100%';
         }
       })();
     </script>

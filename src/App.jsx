@@ -21,9 +21,23 @@ import {
   MessageSquare,
   Smile,
   Meh,
-  Frown
+  Frown,
+  Settings,
+  Minus
 } from 'lucide-react';
 import { Analytics } from '@vercel/analytics/react';
+import {
+  FONT_SCALES,
+  FONT_SCALE_STORAGE_KEY,
+  DEFAULT_FONT_SCALE,
+  resolveFontScale,
+  getFontScaleOption,
+  getFontScalePercent,
+  stepFontScale,
+  canDecreaseFontScale,
+  canIncreaseFontScale,
+  isDefaultFontScale
+} from './fontScale.js';
 
 const AGE_GROUPS = ['0-3', '3-5', '6-9', '9-12', '12-17'];
 const VALUE_BRACKETS = ['$5-15', '$15-25', '$25-35', '$35-50', '$50+'];
@@ -50,6 +64,14 @@ function getInitialThemePreference() {
     return VALID_THEMES.includes(saved) ? saved : 'system';
   } catch {
     return 'system';
+  }
+}
+
+function getInitialFontScale() {
+  try {
+    return resolveFontScale(localStorage.getItem(FONT_SCALE_STORAGE_KEY));
+  } catch {
+    return DEFAULT_FONT_SCALE;
   }
 }
 
@@ -131,7 +153,7 @@ function persistItemsSafely(nextItems) {
   }
 }
 
-function ThemeSwitcher({ preference, onChange, showLabels = false }) {
+function ThemeSwitcher({ preference, onChange, showLabels = false, alwaysShowLabels = false }) {
   return (
     <div
       role="group"
@@ -148,14 +170,18 @@ function ThemeSwitcher({ preference, onChange, showLabels = false }) {
             aria-pressed={active}
             aria-label={ariaLabel}
             title={ariaLabel}
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-1.5 text-[0.6875rem] font-semibold transition-colors cursor-pointer ${
               active
                 ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs ring-1 ring-[var(--border-strong)]'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             }`}
           >
             <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            {showLabels && <span className="hidden md:inline">{label}</span>}
+            {alwaysShowLabels ? (
+              <span>{label}</span>
+            ) : (
+              showLabels && <span className="hidden md:inline">{label}</span>
+            )}
           </button>
         );
       })}
@@ -176,8 +202,11 @@ export default function App() {
   const [themePreference, setThemePreference] = useState(getInitialThemePreference);
   const [systemTheme, setSystemTheme] = useState(getSystemTheme);
   const resolvedTheme = themePreference === 'system' ? systemTheme : themePreference;
+  const [fontScale, setFontScale] = useState(getInitialFontScale);
+  const currentFontScaleOption = getFontScaleOption(fontScale);
 
-  const [screen, setScreen] = useState('capture'); // 'capture' | 'log'
+  const [screen, setScreen] = useState('capture'); // 'capture' | 'log' | 'settings'
+  const [previousScreen, setPreviousScreen] = useState('capture');
   const [logTab, setLogTab] = useState('live'); // 'live' | 'report'
   const [selectedDay, setSelectedDay] = useState(getTodayKey);
 
@@ -236,6 +265,29 @@ export default function App() {
       themeColorMeta.setAttribute('content', resolvedTheme === 'dark' ? '#181213' : '#FAF6F4');
     }
   }, [themePreference, resolvedTheme]);
+
+  // Apply and persist active font scale
+  useEffect(() => {
+    try {
+      localStorage.setItem(FONT_SCALE_STORAGE_KEY, fontScale);
+    } catch {
+      // Ignore storage errors
+    }
+    const root = document.documentElement;
+    root.dataset.fontScale = fontScale;
+    root.style.fontSize = getFontScalePercent(fontScale);
+  }, [fontScale]);
+
+  const openSettings = () => {
+    if (screen !== 'settings') {
+      setPreviousScreen(screen);
+    }
+    setScreen('settings');
+  };
+
+  const closeSettings = () => {
+    setScreen(previousScreen || 'capture');
+  };
 
   useEffect(() => {
     persistItemsSafely(items);
@@ -793,7 +845,7 @@ export default function App() {
       {screen === 'capture' && (
         <div className="flex-1 flex flex-col justify-between px-5 pt-5 pb-8">
           {/* Top Bar */}
-          <header className="flex items-center justify-between gap-2">
+          <header className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span
                 aria-hidden="true"
@@ -803,8 +855,17 @@ export default function App() {
                 SHARE ToyBank
               </span>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               <ThemeSwitcher preference={themePreference} onChange={setThemePreference} />
+              <button
+                type="button"
+                onClick={openSettings}
+                aria-label="Open settings"
+                title="Settings"
+                className="p-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer no-print"
+              >
+                <Settings className="w-4 h-4" aria-hidden="true" />
+              </button>
               <button
                 type="button"
                 onClick={() => setScreen('log')}
@@ -823,14 +884,14 @@ export default function App() {
               disabled={analyzing}
               aria-label="Snap a gift"
               style={{ boxShadow: '0 0 60px var(--accent-primary-glow)' }}
-              className="group relative w-60 h-60 rounded-full bg-[var(--accent-primary-soft)] flex items-center justify-center active:scale-95 transition-transform cursor-pointer disabled:opacity-60"
+              className="group relative w-60 h-60 max-w-[72vw] max-h-[72vw] rounded-full bg-[var(--accent-primary-soft)] flex items-center justify-center active:scale-95 transition-transform cursor-pointer disabled:opacity-60"
             >
               {/* Subtle festive halo */}
               <span
                 aria-hidden="true"
                 className="absolute inset-1.5 rounded-full border border-[var(--accent-primary-ring)] pointer-events-none"
               />
-              <div className="w-40 h-40 rounded-[36px] bg-[var(--accent-primary)] group-hover:bg-[var(--accent-primary-hover)] flex items-center justify-center shadow-inner transition-colors">
+              <div className="w-40 h-40 max-w-[48vw] max-h-[48vw] rounded-[36px] bg-[var(--accent-primary)] group-hover:bg-[var(--accent-primary-hover)] flex items-center justify-center shadow-inner transition-colors">
                 <Camera
                   className="w-14 h-14 text-[var(--accent-on-primary)] stroke-[2.2]"
                   aria-hidden="true"
@@ -838,7 +899,7 @@ export default function App() {
               </div>
             </button>
 
-            <h1 className="mt-8 text-[28px] leading-tight font-semibold tracking-tight text-[var(--text-primary)]">
+            <h1 className="mt-8 text-[1.75rem] leading-tight font-semibold tracking-tight text-[var(--text-primary)]">
               Snap a gift
             </h1>
 
@@ -895,7 +956,7 @@ export default function App() {
       {screen === 'log' && (
         <div className="flex-1 flex flex-col px-4 pt-4 pb-10">
           {/* Header Row */}
-          <header className="flex items-center justify-between gap-2 no-print">
+          <header className="flex flex-wrap items-center justify-between gap-2 no-print">
             <button
               type="button"
               onClick={() => setScreen('capture')}
@@ -905,12 +966,21 @@ export default function App() {
               Capture
             </button>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <ThemeSwitcher
                 preference={themePreference}
                 onChange={setThemePreference}
                 showLabels
               />
+              <button
+                type="button"
+                onClick={openSettings}
+                aria-label="Open settings"
+                title="Settings"
+                className="p-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                <Settings className="w-4 h-4" aria-hidden="true" />
+              </button>
               <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-green-text)]">
                 <span
                   aria-hidden="true"
@@ -1103,7 +1173,7 @@ export default function App() {
                     <div className="text-2xl font-bold text-[var(--text-primary)]">
                       {stats.totalGifts}
                     </div>
-                    <div className="text-[11px] font-medium text-[var(--text-muted)] mt-1">
+                    <div className="text-[0.6875rem] font-medium text-[var(--text-muted)] mt-1">
                       Total gifts
                     </div>
                   </div>
@@ -1111,7 +1181,7 @@ export default function App() {
                     <div className="text-2xl font-bold text-[var(--text-primary)]">
                       {stats.entries}
                     </div>
-                    <div className="text-[11px] font-medium text-[var(--text-muted)] mt-1">
+                    <div className="text-[0.6875rem] font-medium text-[var(--text-muted)] mt-1">
                       Log entries
                     </div>
                   </div>
@@ -1119,7 +1189,7 @@ export default function App() {
                     <div className="text-2xl font-bold text-[var(--accent-gold-text)]">
                       ${stats.totalValue.toFixed(2)}
                     </div>
-                    <div className="text-[11px] font-medium text-[var(--text-muted)] mt-1">
+                    <div className="text-[0.6875rem] font-medium text-[var(--text-muted)] mt-1">
                       Est. value
                     </div>
                   </div>
@@ -1220,7 +1290,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={copySummary}
-                        className="flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-subtle)] border border-[var(--border-strong)] text-[var(--text-secondary)] transition-colors cursor-pointer"
+                        className="flex items-center gap-1 text-[0.6875rem] font-semibold px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-subtle)] border border-[var(--border-strong)] text-[var(--text-secondary)] transition-colors cursor-pointer"
                       >
                         {copied ? (
                           <Check
@@ -1235,7 +1305,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => window.print()}
-                        className="flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-subtle)] border border-[var(--border-strong)] text-[var(--text-secondary)] transition-colors cursor-pointer"
+                        className="flex items-center gap-1 text-[0.6875rem] font-semibold px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-subtle)] border border-[var(--border-strong)] text-[var(--text-secondary)] transition-colors cursor-pointer"
                       >
                         <Printer className="w-3 h-3" aria-hidden="true" />
                         Print
@@ -1244,7 +1314,7 @@ export default function App() {
                   </div>
 
                   <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xs">
-                    <table className="w-full text-[11px] text-left border-collapse">
+                    <table className="w-full text-[0.6875rem] text-left border-collapse">
                       <thead>
                         <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)]">
                           <th scope="col" className="py-2 px-2.5 font-semibold">
@@ -1342,6 +1412,162 @@ export default function App() {
               Share feedback
             </button>
           </footer>
+        </div>
+      )}
+
+      {/* SETTINGS SCREEN */}
+      {screen === 'settings' && (
+        <div className="flex-1 flex flex-col px-4 pt-4 pb-10">
+          <header className="flex items-center justify-between gap-2 no-print">
+            <button
+              type="button"
+              onClick={closeSettings}
+              className="flex items-center gap-1 text-sm font-semibold text-[var(--accent-link)] hover:text-[var(--accent-link-hover)] py-1 px-1.5 rounded-lg cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+              {previousScreen === 'log' ? 'Today’s log' : 'Capture'}
+            </button>
+          </header>
+
+          <main className="mt-2 space-y-5 flex-1">
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+                Settings
+              </h1>
+              <p className="mt-1 text-xs text-[var(--text-muted)]">
+                Customize display options for this device.
+              </p>
+            </div>
+
+            {/* Text Size Card */}
+            <section
+              aria-labelledby="settings-text-size-heading"
+              className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-4 shadow-2xs"
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <h2
+                    id="settings-text-size-heading"
+                    className="text-base font-semibold text-[var(--text-primary)]"
+                  >
+                    Text size
+                  </h2>
+                  <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                    Adjust text across navigation, forms, and logs.
+                  </p>
+                </div>
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className="text-xs font-semibold text-[var(--accent-link)]"
+                >
+                  {currentFontScaleOption.percent} · {currentFontScaleOption.label}
+                </span>
+              </div>
+
+              {/* Decrease / Increase Controls */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFontScale((prev) => stepFontScale(prev, -1))}
+                  disabled={!canDecreaseFontScale(fontScale)}
+                  aria-label="Decrease text size"
+                  className="min-h-[44px] py-2.5 px-3 rounded-xl bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-sm font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <Minus className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>A− Smaller</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFontScale((prev) => stepFontScale(prev, 1))}
+                  disabled={!canIncreaseFontScale(fontScale)}
+                  aria-label="Increase text size"
+                  className="min-h-[44px] py-2.5 px-3 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] text-sm font-semibold text-[var(--accent-on-primary)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>A+ Larger</span>
+                </button>
+              </div>
+
+              {/* Preset Step Pills */}
+              <fieldset>
+                <legend className="sr-only">Text size presets</legend>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {FONT_SCALES.map((preset) => {
+                    const active = fontScale === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setFontScale(preset.id)}
+                        className={`py-2 px-2 rounded-xl text-xs font-semibold border transition-colors inline-flex items-center justify-center gap-1 cursor-pointer ${
+                          active
+                            ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-[var(--accent-on-primary)] ring-2 ring-[var(--accent-primary-ring)]'
+                            : 'bg-[var(--bg-input)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-subtle)]'
+                        }`}
+                      >
+                        {active && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
+                        <span>{preset.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              {/* Reset Control */}
+              <button
+                type="button"
+                onClick={() => setFontScale(DEFAULT_FONT_SCALE)}
+                disabled={isDefaultFontScale(fontScale)}
+                className="w-full min-h-[44px] py-2 px-3 rounded-xl bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                Reset to default (100%)
+              </button>
+
+              {/* Live Preview */}
+              <div className="rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] p-3 space-y-1">
+                <p className="text-[0.6875rem] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                  Preview
+                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[var(--text-primary)] truncate">
+                      Lego City Fire Truck (x2)
+                    </p>
+                    <p className="text-xs text-[var(--text-muted)]">Ages 6-9 · 2:15 PM</p>
+                  </div>
+                  <span className="text-xs font-semibold text-[var(--text-secondary)] shrink-0">
+                    $15-25
+                  </span>
+                </div>
+              </div>
+            </section>
+
+            {/* Color Theme Card */}
+            <section
+              aria-labelledby="settings-theme-heading"
+              className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3 shadow-2xs"
+            >
+              <div>
+                <h2
+                  id="settings-theme-heading"
+                  className="text-base font-semibold text-[var(--text-primary)]"
+                >
+                  Color theme
+                </h2>
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                  Match your device or choose Light or Dark mode.
+                </p>
+              </div>
+              <ThemeSwitcher
+                preference={themePreference}
+                onChange={setThemePreference}
+                alwaysShowLabels
+              />
+            </section>
+          </main>
         </div>
       )}
 
@@ -1463,7 +1689,7 @@ export default function App() {
                   >
                     Confirm gift
                   </h2>
-                  <p className="text-[11px] text-[var(--text-muted)]">
+                  <p className="text-[0.6875rem] text-[var(--text-muted)]">
                     Check details before logging
                   </p>
                 </div>
@@ -1493,7 +1719,7 @@ export default function App() {
               <div className="col-span-3">
                 <label
                   htmlFor="gift-description"
-                  className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+                  className="block text-[0.6875rem] font-medium text-[var(--text-secondary)] mb-1"
                 >
                   Gift description
                 </label>
@@ -1510,7 +1736,7 @@ export default function App() {
               <div>
                 <label
                   htmlFor="gift-quantity"
-                  className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+                  className="block text-[0.6875rem] font-medium text-[var(--text-secondary)] mb-1"
                 >
                   Qty
                 </label>
@@ -1528,10 +1754,10 @@ export default function App() {
 
             {/* Age Group Pills */}
             <fieldset>
-              <legend className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">
+              <legend className="block text-[0.6875rem] font-medium text-[var(--text-secondary)] mb-1.5">
                 Age group
               </legend>
-              <div className="grid grid-cols-5 gap-1.5">
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
                 {AGE_GROUPS.map((group) => {
                   const selected = draft.ageGroup === group;
                   return (
@@ -1556,10 +1782,10 @@ export default function App() {
 
             {/* Estimated Value Pills */}
             <fieldset>
-              <legend className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">
+              <legend className="block text-[0.6875rem] font-medium text-[var(--text-secondary)] mb-1.5">
                 Estimated value
               </legend>
-              <div className="grid grid-cols-5 gap-1.5">
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
                 {VALUE_BRACKETS.map((bracket) => {
                   const selected = draft.valueBracket === bracket;
                   return (
@@ -1574,7 +1800,7 @@ export default function App() {
                           estimatedPrice: defaultPriceForBracket(bracket)
                         })
                       }
-                      className={`py-2 px-0.5 rounded-xl text-[11px] font-semibold border transition-colors inline-flex items-center justify-center gap-0.5 cursor-pointer ${
+                      className={`py-2 px-0.5 rounded-xl text-[0.6875rem] font-semibold border transition-colors inline-flex items-center justify-center gap-0.5 cursor-pointer ${
                         selected
                           ? 'bg-[var(--accent-green)] border-[var(--accent-green)] text-[var(--accent-green-on)] ring-2 ring-[var(--accent-green-text)]/40'
                           : 'bg-[var(--bg-input)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-subtle)]'
@@ -1652,14 +1878,14 @@ export default function App() {
                     <span
                       role="status"
                       aria-live="polite"
-                      className="inline-flex items-center gap-1 rounded-full bg-[var(--alert-bg)] border border-[var(--alert-border)] px-2 py-0.5 text-[10px] font-semibold text-[var(--alert-text)]"
+                      className="inline-flex items-center gap-1 rounded-full bg-[var(--alert-bg)] border border-[var(--alert-border)] px-2 py-0.5 text-[0.625rem] font-semibold text-[var(--alert-text)]"
                     >
                       <Pencil className="w-2.5 h-2.5" aria-hidden="true" />
                       Unsaved changes
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                <p className="text-[0.6875rem] text-[var(--text-muted)] mt-0.5">
                   Logged {formatDisplayDate(editingItem.dateKey)} · {editingItem.timeStr}
                 </p>
               </div>
@@ -1694,7 +1920,7 @@ export default function App() {
               <div className="col-span-3">
                 <label
                   htmlFor="edit-gift-description"
-                  className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+                  className="block text-[0.6875rem] font-medium text-[var(--text-secondary)] mb-1"
                 >
                   Gift description
                 </label>
@@ -1715,7 +1941,7 @@ export default function App() {
               <div>
                 <label
                   htmlFor="edit-gift-quantity"
-                  className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+                  className="block text-[0.6875rem] font-medium text-[var(--text-secondary)] mb-1"
                 >
                   Qty
                 </label>
@@ -1746,10 +1972,10 @@ export default function App() {
 
             {/* Age Group Pills */}
             <fieldset>
-              <legend className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">
+              <legend className="block text-[0.6875rem] font-medium text-[var(--text-secondary)] mb-1.5">
                 Age group
               </legend>
-              <div className="grid grid-cols-5 gap-1.5">
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
                 {AGE_GROUPS.map((group) => {
                   const selected = editingItem.ageGroup === group;
                   return (
@@ -1774,10 +2000,10 @@ export default function App() {
 
             {/* Estimated Value Pills */}
             <fieldset>
-              <legend className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">
+              <legend className="block text-[0.6875rem] font-medium text-[var(--text-secondary)] mb-1.5">
                 Estimated value
               </legend>
-              <div className="grid grid-cols-5 gap-1.5">
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
                 {VALUE_BRACKETS.map((bracket) => {
                   const selected = editingItem.valueBracket === bracket;
                   return (
@@ -1791,7 +2017,7 @@ export default function App() {
                           valueBracket: bracket
                         })
                       }
-                      className={`py-2 px-0.5 rounded-xl text-[11px] font-semibold border transition-colors inline-flex items-center justify-center gap-0.5 cursor-pointer ${
+                      className={`py-2 px-0.5 rounded-xl text-[0.6875rem] font-semibold border transition-colors inline-flex items-center justify-center gap-0.5 cursor-pointer ${
                         selected
                           ? 'bg-[var(--accent-green)] border-[var(--accent-green)] text-[var(--accent-green-on)] ring-2 ring-[var(--accent-green-text)]/40'
                           : 'bg-[var(--bg-input)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-subtle)]'
@@ -1895,7 +2121,7 @@ export default function App() {
                     >
                       Share feedback
                     </h2>
-                    <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                    <p className="text-[0.6875rem] text-[var(--text-muted)] mt-0.5">
                       Tell us how your shift is going
                     </p>
                   </div>
@@ -1959,7 +2185,7 @@ export default function App() {
                     >
                       Comments (optional)
                     </label>
-                    <span className="text-[11px] text-[var(--text-muted)]" aria-live="polite">
+                    <span className="text-[0.6875rem] text-[var(--text-muted)]" aria-live="polite">
                       {feedbackComment.length}/{FEEDBACK_MAX_COMMENT}
                     </span>
                   </div>
