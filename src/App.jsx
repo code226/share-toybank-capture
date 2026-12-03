@@ -205,7 +205,6 @@ export default function App() {
   const fileInputRef = useRef(null);
   const descriptionInputRef = useRef(null);
   const editDialogRef = useRef(null);
-  const editDescriptionInputRef = useRef(null);
   const editTriggerRef = useRef(null);
   const feedbackDialogRef = useRef(null);
   const feedbackFirstOptionRef = useRef(null);
@@ -364,30 +363,30 @@ export default function App() {
     }
   }, [isConfirmModalOpen]);
 
-  // Focus management and keyboard Tab focus trap for Gift Detail & Edit dialog
+  // Focus management for Gift Detail & Edit dialog (focus container, not text input, to avoid mobile keyboard jump)
   const isEditDialogOpen = Boolean(editingItem);
   useEffect(() => {
     if (!isEditDialogOpen) return;
-    editDescriptionInputRef.current?.focus();
-
-    const handleTrapTab = (e) => {
-      if (e.key !== 'Tab' || !editDialogRef.current) return;
-      const focusable = getFocusableElements(editDialogRef.current);
-      if (focusable.length === 0) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-
-    window.addEventListener('keydown', handleTrapTab);
-    return () => window.removeEventListener('keydown', handleTrapTab);
+    editDialogRef.current?.focus({ preventScroll: true });
   }, [isEditDialogOpen]);
+
+  const handleEditDialogKeyDown = (e) => {
+    if (e.key !== 'Tab' || !editDialogRef.current) return;
+    const focusable = getFocusableElements(editDialogRef.current);
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (
+      e.shiftKey &&
+      (document.activeElement === first || document.activeElement === editDialogRef.current)
+    ) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
 
   const startCamera = async () => {
     setCameraError('');
@@ -1634,8 +1633,10 @@ export default function App() {
         >
           <form
             ref={editDialogRef}
+            tabIndex={-1}
+            onKeyDown={handleEditDialogKeyDown}
             onSubmit={saveEditingItem}
-            className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-5 space-y-4 shadow-2xl focus:outline-none"
           >
             {/* Dialog Header */}
             <div className="flex items-start justify-between gap-3">
@@ -1698,7 +1699,6 @@ export default function App() {
                   Gift description
                 </label>
                 <input
-                  ref={editDescriptionInputRef}
                   id="edit-gift-description"
                   type="text"
                   maxLength={50}
