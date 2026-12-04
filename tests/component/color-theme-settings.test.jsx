@@ -9,14 +9,27 @@ vi.mock('@vercel/analytics/react', () => ({
 
 import App from '../../src/App.jsx';
 
-describe('Component: Color theme moved off front capture screen (Issue #14)', () => {
-  it('does not display the Color Theme control on the front Capture screen', () => {
+describe('Component: Color theme lives only on Settings page (Issue #14)', () => {
+  it('does not display the Color Theme control on Capture or Today’s Log (Live log or End-of-day report)', async () => {
+    const user = userEvent.setup();
     render(<App />);
 
+    // Capture screen
     expect(screen.getByRole('heading', { name: 'Snap a gift' })).toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Color theme' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Use light theme' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Use dark theme' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open settings' })).toBeInTheDocument();
+
+    // Today's Log -> Live log tab
+    await user.click(screen.getByRole('button', { name: /Today.?s log/i }));
+    expect(screen.getByRole('heading', { name: /Today.?s log/i })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Color theme' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open settings' })).toBeInTheDocument();
+
+    // Today's Log -> End-of-day report tab
+    await user.click(screen.getByRole('tab', { name: 'End-of-day report' }));
+    expect(screen.queryByRole('group', { name: 'Color theme' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open settings' })).toBeInTheDocument();
   });
 

@@ -153,7 +153,7 @@ function persistItemsSafely(nextItems) {
   }
 }
 
-function ThemeSwitcher({ preference, onChange, showLabels = false, alwaysShowLabels = false }) {
+function ThemeSwitcher({ preference, onChange }) {
   return (
     <div
       role="group"
@@ -170,18 +170,14 @@ function ThemeSwitcher({ preference, onChange, showLabels = false, alwaysShowLab
             aria-pressed={active}
             aria-label={ariaLabel}
             title={ariaLabel}
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-1.5 text-[0.6875rem] font-semibold transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[0.6875rem] font-semibold transition-colors cursor-pointer ${
               active
                 ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs ring-1 ring-[var(--border-strong)]'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             }`}
           >
             <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            {alwaysShowLabels ? (
-              <span>{label}</span>
-            ) : (
-              showLabels && <span className="hidden md:inline">{label}</span>
-            )}
+            <span>{label}</span>
           </button>
         );
       })}
@@ -966,11 +962,6 @@ export default function App() {
             </button>
 
             <div className="flex flex-wrap items-center gap-2">
-              <ThemeSwitcher
-                preference={themePreference}
-                onChange={setThemePreference}
-                showLabels
-              />
               <button
                 type="button"
                 onClick={openSettings}
@@ -1563,7 +1554,6 @@ export default function App() {
               <ThemeSwitcher
                 preference={themePreference}
                 onChange={setThemePreference}
-                alwaysShowLabels
               />
             </section>
           </main>
