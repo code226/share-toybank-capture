@@ -38,6 +38,18 @@ import {
   canIncreaseFontScale,
   isDefaultFontScale
 } from './fontScale.js';
+import {
+  LEGACY_LOG_KEY,
+  SHARED_CACHE_KEY,
+  OUTBOX_KEY,
+  IMPORT_COMPLETE_KEY,
+  readJson,
+  writeJson,
+  createOperationId,
+  mergePendingEntries,
+  fetchSharedEntries,
+  sendGiftLogAction
+} from './giftLog.js';
 
 const AGE_GROUPS = ['0-3', '3-5', '6-9', '9-12', '12-17'];
 const VALUE_BRACKETS = ['$5-15', '$15-25', '$25-35', '$35-50', '$50+'];
@@ -154,6 +166,10 @@ function persistItemsSafely(nextItems) {
 }
 
 function ThemeSwitcher({ preference, onChange }) {
+  const legacyEntries = readJson(LEGACY_LOG_KEY, []);
+  const legacyEntriesCount = Array.isArray(legacyEntries) ? legacyEntries.length : 0;
+  const importComplete = readJson(IMPORT_COMPLETE_KEY, null);
+
   return (
     <div
       role="group"
@@ -187,13 +203,13 @@ function ThemeSwitcher({ preference, onChange }) {
 
 export default function App() {
   const [items, setItems] = useState(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
+    return readJson(SHARED_CACHE_KEY, []);
   });
+  const [outbox, setOutbox] = useState(() => readJson(OUTBOX_KEY, []));
+  const [syncStatus, setSyncStatus] = useState(() => navigator.onLine ? 'syncing' : 'offline');
+  const [syncError, setSyncError] = useState('');
+  const [importStatus, setImportStatus] = useState('');
+  const [importBusy, setImportBusy] = useState(false);
 
   const [themePreference, setThemePreference] = useState(getInitialThemePreference);
   const [systemTheme, setSystemTheme] = useState(getSystemTheme);
@@ -286,8 +302,78 @@ export default function App() {
   };
 
   useEffect(() => {
-    persistItemsSafely(items);
+    writeJson(SHARED_CACHE_KEY, items);
   }, [items]);
+
+  useEffect(() => {
+    try {
+      writeJson(OUTBOX_KEY, outbox);
+    } catch {
+      setSyncError('Pending changes could not be retained locally');
+    }
+  }, [outbox]);
+
+  const refreshSharedLog = async (reconcile = true) => {
+    if (!navigator.onLine) {
+      setSyncStatus('offline');
+      setSyncError('');
+      return;
+    }
+    setSyncStatus('syncing');
+    setSyncError('');
+    try {
+      let queued = readJson(OUTBOX_KEY, []);
+      if (reconcile && queued.length) {
+        const remaining = [];
+        for (const operation of queued) {
+          try {
+            await sendGiftLogAction(operation);
+          } catch (error) {
+            remaining.push(operation);
+            setSyncError(error.message);
+          }
+        }
+        queued = remaining;
+        if (queued.length !== outbox.length) {
+          setOutbox(queued);
+          try {
+            writeJson(OUTBOX_KEY, queued);
+          } catch {
+            setSyncError('Pending changes could not be retained locally');
+          }
+        }
+      }
+      const canonical = await fetchSharedEntries();
+      setItems(canonical);
+      writeJson(SHARED_CACHE_KEY, canonical);
+      setSyncStatus(queued.length ? 'pending' : 'shared');
+    } catch (error) {
+      setSyncStatus(navigator.onLine ? 'error' : 'offline');
+      setSyncError(error.message);
+    }
+  };
+
+  useEffect(() => {
+    refreshSharedLog(true);
+    const onOnline = () => refreshSharedLog(true);
+    const onOffline = () => {
+      setSyncStatus('offline');
+      setSyncError('');
+    };
+    const onFocus = () => refreshSharedLog(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('focus', onFocus);
+    const interval = window.setInterval(() => {
+      if (screen === 'log' && !document.hidden) refreshSharedLog(true);
+    }, 15000);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(interval);
+    };
+  }, [screen]);
 
   const stopCamera = () => {
     if (streamRef.current) {
@@ -618,7 +704,31 @@ export default function App() {
       thumbnail: draft.thumbnail || null
     };
 
-    setItems((prev) => [newEntry, ...prev]);
+    const queueCreate = () => {
+      const operation = { action: 'create', entry: { ...newEntry, photo: null } };
+      try {
+        const nextOutbox = [...readJson(OUTBOX_KEY, []), operation];
+        writeJson(OUTBOX_KEY, nextOutbox);
+        setOutbox(nextOutbox);
+        setItems((prev) => mergePendingEntries(prev, [operation]));
+        setSyncStatus(navigator.onLine ? 'pending' : 'offline');
+        sendGiftLogAction(operation)
+          .then(() => refreshSharedLog(true))
+          .catch((error) => {
+            setSyncError(error.message);
+            setSyncStatus(navigator.onLine ? 'pending' : 'offline');
+          });
+      } catch {
+        setSyncError('Entry was not saved because local storage is unavailable');
+        setSyncStatus('error');
+      }
+    };
+
+    if (!navigator.onLine) {
+      queueCreate();
+    } else {
+      queueCreate();
+    }
     setSelectedDay(todayKey);
     setDraft(null);
     if (openNext) {
@@ -688,14 +798,94 @@ export default function App() {
   };
 
   const deleteItem = (id) => {
-    setItems((prev) => prev.filter((item) => item.id !== id));
+    const operation = { action: 'delete', id };
+    try {
+      const nextOutbox = [...readJson(OUTBOX_KEY, []), operation];
+      writeJson(OUTBOX_KEY, nextOutbox);
+      setOutbox(nextOutbox);
+      setItems((prev) => prev.filter((item) => item.id !== id));
+      if (navigator.onLine) {
+        sendGiftLogAction(operation)
+          .then(() => refreshSharedLog(true))
+          .catch((error) => {
+            setSyncError(error.message);
+            setSyncStatus('pending');
+          });
+      } else {
+        setSyncStatus('offline');
+      }
+    } catch {
+      setSyncError('Deletion could not be retained locally');
+      setSyncStatus('error');
+    }
     if (editingItem?.id === id) {
       setEditingItem(null);
     }
   };
 
   const clearSelectedDay = () => {
-    setItems((prev) => prev.filter((item) => item.dateKey !== selectedDay));
+    const operation = {
+      action: 'clear-day',
+      dateKey: selectedDay,
+      operationId: createOperationId('clear')
+    };
+    try {
+      const nextOutbox = [...readJson(OUTBOX_KEY, []), operation];
+      writeJson(OUTBOX_KEY, nextOutbox);
+      setOutbox(nextOutbox);
+      setItems((prev) => prev.filter((item) => item.dateKey !== selectedDay));
+      if (navigator.onLine) {
+        sendGiftLogAction(operation)
+          .then(() => refreshSharedLog(true))
+          .catch((error) => {
+            setSyncError(error.message);
+            setSyncStatus('pending');
+          });
+      } else {
+        setSyncStatus('offline');
+      }
+    } catch {
+      setSyncError('Clear-day action could not be retained locally');
+      setSyncStatus('error');
+    }
+  };
+
+  const importLegacyEntries = async () => {
+    if (importBusy) return;
+    setImportBusy(true);
+    setImportStatus('');
+    const legacyEntries = readJson(LEGACY_LOG_KEY, []);
+    if (!Array.isArray(legacyEntries) || legacyEntries.length === 0) {
+      setImportStatus('No legacy entries found.');
+      setImportBusy(false);
+      return;
+    }
+    if (!navigator.onLine) {
+      setImportStatus('Cannot import while offline. Your local entries remain unchanged.');
+      setImportBusy(false);
+      return;
+    }
+    const failures = [];
+    let imported = 0;
+    for (const entry of legacyEntries) {
+      try {
+        await sendGiftLogAction({
+          action: 'create',
+          entry: { ...entry, photo: null }
+        });
+        imported += 1;
+      } catch {
+        failures.push(entry.id);
+      }
+    }
+    if (failures.length === 0) {
+      writeJson(IMPORT_COMPLETE_KEY, { importedAt: new Date().toISOString(), count: imported });
+      setImportStatus(`Imported ${imported} legacy ${imported === 1 ? 'entry' : 'entries'}.`);
+    } else {
+      setImportStatus(`Imported ${imported}; ${failures.length} could not be imported. Retry is available.`);
+    }
+    setImportBusy(false);
+    await refreshSharedLog(false);
   };
 
   const availableDays = useMemo(() => {
@@ -971,12 +1161,37 @@ export default function App() {
               >
                 <Settings className="w-4 h-4" aria-hidden="true" />
               </button>
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-green-text)]">
+              <div
+                role="status"
+                className={`flex items-center gap-1.5 text-xs font-semibold ${
+                  syncStatus === 'shared'
+                    ? 'text-[var(--accent-green-text)]'
+                    : syncStatus === 'error'
+                      ? 'text-[var(--alert-text)]'
+                      : 'text-[var(--text-muted)]'
+                }`}
+              >
                 <span
                   aria-hidden="true"
-                  className="w-2 h-2 rounded-full bg-[var(--accent-green-dot)] animate-pulse"
+                  className={`w-2 h-2 rounded-full ${
+                    syncStatus === 'shared'
+                      ? 'bg-[var(--accent-green-dot)]'
+                      : syncStatus === 'offline'
+                        ? 'bg-[var(--text-muted)]'
+                        : 'bg-[var(--alert-dot)] animate-pulse'
+                  }`}
                 />
-                <span>Local Device</span>
+                <span>
+                  {syncStatus === 'shared'
+                    ? 'Shared log'
+                    : syncStatus === 'offline'
+                      ? 'Offline - cached'
+                      : syncStatus === 'pending'
+                        ? 'Pending changes'
+                        : syncStatus === 'error'
+                          ? 'Shared log error'
+                          : 'Syncing'}
+                </span>
               </div>
             </div>
           </header>
@@ -985,6 +1200,35 @@ export default function App() {
             <h1 className="mt-2 text-2xl font-bold tracking-tight text-[var(--text-primary)]">
               Today’s log
             </h1>
+            {(syncError || legacyEntriesCount > 0) && (
+              <div className="mt-3 space-y-2 no-print">
+                {syncError && (
+                  <p role="alert" className="rounded-lg border border-[var(--alert-border)] bg-[var(--alert-bg)] px-3 py-2 text-xs text-[var(--alert-text)]">
+                    {syncError}
+                  </p>
+                )}
+                {legacyEntriesCount > 0 && !importComplete && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] px-3 py-2">
+                    <span className="text-xs text-[var(--text-secondary)]">
+                      {legacyEntriesCount} entries remain on this device
+                    </span>
+                    <button
+                      type="button"
+                      onClick={importLegacyEntries}
+                      disabled={importBusy}
+                      className="shrink-0 text-xs font-semibold text-[var(--accent-link)] disabled:opacity-50"
+                    >
+                      {importBusy ? 'Importing...' : 'Import to shared log'}
+                    </button>
+                  </div>
+                )}
+                {importStatus && (
+                  <p role="status" className="text-xs text-[var(--text-secondary)]">
+                    {importStatus}
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Segmented Switcher */}
             <div
@@ -1111,6 +1355,7 @@ export default function App() {
                               </p>
                               <p className="text-xs text-[var(--text-muted)] mt-0.5">
                                 Ages {item.ageGroup} · {item.timeStr}
+                                {item.pending ? ' · Pending sync' : ''}
                               </p>
                             </div>
 
